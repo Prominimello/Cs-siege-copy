@@ -30,6 +30,7 @@ public partial class Main : Node
         }
         if (System.Array.Exists(args, a => a == "--touch")) RangeHud.ForceTouch = true;
         foreach (var a in args) if (a.StartsWith("--rangedev=")) TestRange.Dev = a[11..];
+        foreach (var a in args) if (a.StartsWith("--debugbot=")) BotBrain.DebugName = a[11..];
         foreach (var a in args) if (a.StartsWith("--specview=")) SpectatorCam.StartView = (SpectatorCam.View)int.Parse(a[11..]);
         if (System.Array.Exists(args, a => a == "--range")) CallDeferred(MethodName.StartRange);
         else if (System.Array.Exists(args, a => a.StartsWith("--match="))) CallDeferred(MethodName.StartMatch);
@@ -58,7 +59,7 @@ public partial class Main : Node
                 {
                     GetViewport().GetTexture().GetImage().SavePng($"{shot}_{k}.png");
                     GD.Print($"SHOT {shot}_{k}.png vp={GetViewport().GetVisibleRect().Size} menu={MainMenu.I?.Size} win={DisplayServer.WindowGetSize()}");
-                    if (k == times.Count - 1) GetTree().Quit();
+                    if (k == times.Count - 1) SafeQuit(GetTree());
                 };
             }
         }
@@ -89,5 +90,16 @@ public partial class Main : Node
     {
         if (Boot.IsMobile) MatchConfig.Spectate = true;
         Swap(new MatchController { Name = "Match" });
+    }
+
+    /// <summary>Free the running scene, let C# finalisers settle for a couple of frames, then quit (avoids a shutdown race).</summary>
+    public static async void SafeQuit(SceneTree tree)
+    {
+        Ragdoll.ClearAll();
+        foreach (var c in tree.Root.GetChildren()) if (c is not Main) c.QueueFree();
+        if (I != null) foreach (var c in I.GetChildren()) c.QueueFree();
+        for (int i = 0; i < 3; i++) await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        System.GC.Collect(); System.GC.WaitForPendingFinalizers();
+        tree.Quit();
     }
 }

@@ -26,7 +26,9 @@ The asset guide below explains how.
 
 ## What's in the game
 
-**Menu tabs:** PLAY · OPERATORS · SHOP · STATS · SETTINGS
+**Menu tabs:** PLAY · OPERATORS · SHOP · STATS · SETTINGS. The menu has a live 3D backdrop of your equipped attacker and defender. PLAY shows mode cards, map cards with layout thumbnails, and a **TEST RANGE** card.
+
+**Every mode except Gun Game starts with a prep phase:** 30 s in Bomb and Hostage, 15 s in Capture Point. During prep nobody can be hurt, defense reinforces and places gadgets, and attack waits outside.
 
 **Modes**
 | Mode | Rules |
@@ -36,7 +38,17 @@ The asset guide below explains how.
 | **Capture Point** | Team deathmatch with respawns. A team scores every 2 s while only its players stand in the point, and more players score more points. If both teams are inside, nobody scores. If nobody is inside, nobody scores. |
 | **Gun Game** | Free-for-all. Every kill moves you to the next gun. Every match picks a new random gun path, all players share it, and it always ends on the **knife**. A knife kill wins. Played on **Paintball** and **Airport**. |
 
-**Maps:** Harbor House, Ridge Lodge, Night Office, Villa Sol (each has bomb sites, hostage rooms, a capture point and spawns), plus Paintball and Airport for Gun Game.
+**Maps:** four two-storey maps with stairs, balconies and terraces. Each map has bomb sites, hostage rooms, a capture point and spawns.
+| Map | Look | Bomb sites |
+|---|---|---|
+| Harbor House | waterfront safehouse with shipping containers, sunny afternoon | ground floor |
+| Ridge Lodge | snowy mountain cabin with balconies, sunset | upstairs |
+| Night Office | corporate floor with glass walls and cubicles, at night | upstairs |
+| Villa Sol | Mediterranean villa with a pool, overcast morning | ground floor |
+
+Paintball and Airport are the Gun Game maps.
+
+**Test range** (PLAY → TEST RANGE, desktop and Android): a shooting range with dummies to practise aiming, ADS, recoil, reloads and inspects. Every loadout weapon is on the weapon bar. On Android it has touch controls: a left stick to move, drag on the right side to look, plus buttons for FIRE (two), ADS, R (reload), ⇄ (swap weapon), ⟳ (inspect), ▼ (crouch) and ▲ (jump).
 
 **Operators:** 15 slots per side. One generic operator is filled in on each side for now: **Vanguard** (attack) and **Bulwark** (defense).
 - Attack: M4A1 / P90 / VX-12 Marksman · 1911 / Glock / MAC-10 · gadgets: Flashbang, Breach Charge, Claymore, Smoke
@@ -56,6 +68,8 @@ The asset guide below explains how.
 - Defense can **reinforce** walls (hold F at a wall during prep). A reinforced wall needs **2 breach charges**.
 - Debris fades out on its own so it doesn't hurt frame rate.
 - Headshots are one-tap. Damage is per body part, and the game shows blood, bullet holes, and dismemberment or head gibs on heavy hits (a point-blank shotgun to the head, explosions). Gore can be toggled in Settings.
+- **Ragdolls:** bodies fall with physics (joint limits stop knees and elbows bending backwards) and are pushed by the hit that killed them. To protect frame rate, at most 10 ragdolls exist at once, each freezes after 4 s and sinks away after about 9 s.
+- **Bot behaviour:** attackers wait at a staging point outside and push one or two at a time over the round instead of all rushing in. Defenders hold their anchors. Bots break through boarded doors and windows (melee or shotgun) and use breach charges on reinforced walls.
 - Default AI: every non-player is a `BotBrain`, and the same AI works at any team size (5v5, 100v100). Set *Players per team* in PLAY.
 
 **Settings:** sensitivity, ADS multiplier, FOV, invert Y, toggle crouch/aim, audio buses, graphics presets (Low/Medium/High/Ultra) plus individual options, render scale, FPS limit, V-Sync, fullscreen, and gore.
@@ -79,7 +93,9 @@ The asset guide below explains how.
 | F | Interact: plant / defuse / grab hostage / reinforce |
 | Tab | Scoreboard |
 | Esc / P | Pause menu (sensitivity, volume, leave match) |
-| Spectating | ◀ ▶ switch player, CAM switches camera mode |
+| Spectating | ◀ ▶ switch player · C (or the CAM button) cycles camera · 1–6 pick a camera · hold RMB to look around |
+
+**Spectator cameras:** 1 First person · 2 Over the shoulder · 3 Chase · 4 Orbit · 5 Tactical (top-down map of the current floor) · 6 Free cam (WASD to fly, Q/E down/up, Shift for speed; desktop only).
 
 ## Project layout
 ```
@@ -115,7 +131,7 @@ Dev shortcuts (put them after `--`):
 godot --path game -- --match=bomb --map=office --spectate
 ```
 
-Other flags: `--match=bomb|hostage|point|gungame`, `--map=harbor|lodge|office|villa|paintball|airport`, `--defense`, `--spectate`, `--verbose` (prints kills and rounds), `--rounds=N`, `--gunsmith=m4`, `--case=case_field`.
+Other flags: `--range` (test range), `--specview=1..6` (starting spectator camera), `--debugbot=<botname>|atk` (prints bot movement debug), `--match=bomb|hostage|point|gungame`, `--map=harbor|lodge|office|villa|paintball|airport`, `--defense`, `--spectate`, `--verbose` (prints kills and rounds), `--rounds=N`, `--gunsmith=m4`, `--case=case_field`.
 
 ---
 
@@ -211,7 +227,13 @@ Then add `"mp7"` to an operator's `Primaries`, add a `case "mp7":` in `ModelFact
 | `D` | doorway with breakable barricade | `/` | open doorway |
 | `A` `B` | bomb sites | `H` | possible hostage spot |
 | `P` | capture point | `a` / `d` / `g` | attack / defense / gun-game spawns |
-| `c` `C` `t` `T` `S` `I` | crate, car, tree, table, shelf, inflatable (paintball) | | |
+| `c` `C` `t` `T` `S` `I` | crate, car, tree, table, shelf, inflatable (paintball) | `G` | glass wall (shatters, bullets pass) |
+| `^` `v` `<` `>` | stairs going up in that direction (the run starts at its low end, one cell per 0.875 m rise) | `o` | opening in the floor above a staircase |
+| `,` | balcony / terrace (floor with no ceiling; railings are added automatically) | `~` | water |
+| `K` | shipping container | `L` | pillar |
+| `U` | cubicle partition | `k` `b` | counter, sofa |
+
+**Floors:** put each storey in the same file, separated by a line that starts with `=`. Each storey is 3.5 m tall. A stair run on floor N climbs the full 3.5 m over its length (4 cells feels right) and must end next to `o` cells on floor N+1 (the opening you arrive through). The upper floor's `.` cells get a ceiling or roof automatically. Stair runs get side walls so they can only be entered from the bottom.
 
 Add a theme (lighting, sky, materials, which modes it supports) for the new id in `MapBuilder.Themes`. The PLAY tab lists maps from that table automatically.
 Navigation for bots is baked automatically when the map loads.

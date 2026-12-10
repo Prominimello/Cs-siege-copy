@@ -83,7 +83,7 @@ public partial class MainMenu : Control
         cred.AddChild(_credits);
         hb.AddChild(cred);
         hb.AddChild(Ui.Spacer(6));
-        hb.AddChild(Ui.B(Boot.IsMobile ? "EXIT" : "QUIT", () => { Profile.Save(); GetTree().Quit(); }, 15, new Color(0.25f, 0.08f, 0.08f), new Vector2(84, 46)));
+        hb.AddChild(Ui.B(Boot.IsMobile ? "EXIT" : "QUIT", () => { Profile.Save(); Main.SafeQuit(GetTree()); }, 15, new Color(0.25f, 0.08f, 0.08f), new Vector2(84, 46)));
         var line = new ColorRect { Color = new Color(1, 1, 1, 0.06f), CustomMinimumSize = new Vector2(0, 1) };
         root.AddChild(line);
 

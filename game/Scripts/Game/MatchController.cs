@@ -59,7 +59,8 @@ public partial class MatchController : Node3D
     readonly List<(Vector3 pos, float r, float end)> _smokes = new();
     readonly List<(Actor a, float at)> _respawns = new();
     readonly Dictionary<Actor, Vector3> _anchors = new();
-    readonly Dictionary<Actor, float> _pushAt = new();   // round time (remaining) at which each attacker leaves staging
+    readonly Dictionary<Actor, float> _pushAt = new();
+    readonly Dictionary<Actor, Vector3> _staging = new();   // round time (remaining) at which each attacker leaves staging
     readonly Dictionary<Actor, float> _anchorTime = new();
     static readonly RandomNumberGenerator Rng = new();
     float Now => (float)(Time.GetTicksMsec() / 1000.0);
@@ -239,6 +240,7 @@ public partial class MatchController : Node3D
         _smokes.Clear();
         _anchors.Clear();
         _pushAt.Clear();
+        _staging.Clear();
         Hostage = null; Bomb = null;
         var idx = new int[2];
         foreach (var a in Actors)
@@ -434,7 +436,7 @@ public partial class MatchController : Node3D
     {
         if (State == Phase.MatchEnd) return;
         State = Phase.MatchEnd;
-        if (Main.Verbose) { GD.Print($"MATCH END score={TeamScore[0]}-{TeamScore[1]}"); if (Main.QuitOnEnd) GetTree().CreateTimer(1, true, false, true).Timeout += () => GetTree().Quit(); }
+        if (Main.Verbose) { GD.Print($"MATCH END score={TeamScore[0]}-{TeamScore[1]}"); if (Main.QuitOnEnd) GetTree().CreateTimer(1, true, false, true).Timeout += () => Main.SafeQuit(GetTree()); }
         var r = new MatchResult();
         if (Ffa)
         {
@@ -730,8 +732,13 @@ public partial class MatchController : Node3D
             _pushAt[b] = push;
         }
         int lost = Actors.Count(a => a.Side == Side.Attack && !a.Alive);
-        if (PhaseTime - lost * 12f <= push) return false;
-        o.Goal = Anchor(b, () => StagingPoint(b.GlobalPosition, target), 999f);
+        if (PhaseTime - lost * 12f <= push)
+        {
+            if (_staging.Remove(b)) _anchors.Remove(b);
+            return false;
+        }
+        if (!_staging.TryGetValue(b, out var sp)) { sp = StagingPoint(b.GlobalPosition, target); _staging[b] = sp; }
+        o.Goal = sp;
         o.Hold = true; o.Walk = true; o.Tolerance = 1.5f;
         o.Look = target + Vector3.Up * 1.4f;
         return true;

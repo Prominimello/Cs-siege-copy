@@ -38,6 +38,7 @@ public partial class BotBrain : Actor
     float _gadgetCooldown;
     bool _usedObjectiveGadget;
     public bool Frozen;
+    public static string DebugName;
     Vector3 _currentGoal;
     float _aggression = 0.5f, _obstacleTimer;
     bool _chase;
@@ -228,6 +229,12 @@ public partial class BotBrain : Actor
         var stance = now < _crouchUntil ? StanceKind.Crouch : StanceKind.Stand;
         bool sprint = !engaged && Order.Urgent && distToGoal > 6 && Target == null;
         ApplyMovement(Frozen ? Vector3.Zero : wish, sprint, false, stance, dt);
+        if (Main.Verbose && DebugName != null && (DisplayName == DebugName || (DebugName == "atk" && Side == Side.Attack)) && (int)(now * 2) != (int)((now - dt) * 2))
+        {
+            string cols = "";
+            for (int i = 0; i < GetSlideCollisionCount(); i++) { var c = GetSlideCollision(i); cols += $" [{(c.GetCollider() as Node)?.Name} n={c.GetNormal().Snapped(Vector3.One * 0.01f)}]"; }
+            GD.Print($"DBG {DisplayName} pos={GlobalPosition.Snapped(Vector3.One * 0.01f)} wish={wish.Snapped(Vector3.One * 0.01f)} vel={Velocity.Snapped(Vector3.One * 0.01f)} floor={IsOnFloor()} next={Agent.GetNextPathPosition().Snapped(Vector3.One * 0.01f)}{cols}");
+        }
         AnimateBody(dt);
     }
 

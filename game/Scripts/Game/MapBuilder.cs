@@ -512,6 +512,21 @@ public static class MapBuilder
         var half = side * (C / 2);
         var endFloor = start + dir * run;
         ramps.AddChild(new CollisionShape3D { Shape = new ConvexPolygonShape3D { Points = new[] { start - half, start + half, endFloor - half, endFloor + half, end - half, end + half } } });
+        // side walls: the run can only be entered from its low end (otherwise bots try to climb on from the side)
+        char ch = info.At(f, x, y);
+        foreach (var perp in new[] { new Vector2I(d.Y, -d.X), new Vector2I(-d.Y, d.X) })
+        {
+            if (info.At(f, x + perp.X, y + perp.Y) == ch) continue;            // wider run: no wall between lanes
+            bool walled = true;
+            for (int i = 0; i < n && walled; i++)
+                walled = Wallish(info.At(f, x + d.X * i + perp.X, y + d.Y * i + perp.Y));
+            if (walled) continue;
+            var pv = new Vector3(perp.X, 0, perp.Y);
+            var mid = start + dir * (run / 2) + pv * (C / 2 - 0.06f);
+            var wsize = new Vector3(Mathf.Abs(d.X) * run + Mathf.Abs(perp.X) * 0.12f, rise, Mathf.Abs(d.Y) * run + Mathf.Abs(perp.Y) * 0.12f);
+            ramps.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = wsize }, Position = mid + Vector3.Up * (rise / 2) });
+            visual.Box(trim, mid + Vector3.Up * (rise / 2), wsize);
+        }
         int steps = Mathf.Max(4, Mathf.RoundToInt(rise / 0.2f));
         float depth = run / steps;
         var across = new Vector3(Mathf.Abs(d.Y), 0, Mathf.Abs(d.X)) * C * 0.98f;
