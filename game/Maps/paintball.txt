@@ -1,0 +1,19 @@
+                                        
+ g      g      g      g      g      g   
+                                        
+   c  cc    c     cc     c    cc   c    
+      c   I    I      I    I   c        
+ g  cc       c   cc   c       cc    g   
+        I  c          c  I              
+   c       cc   ####   cc       c       
+ g     I        #..#        I      g    
+           c    #..#    c               
+   cc   c       /..W       c   cc       
+ g        I     ####   I          g     
+     c       cc      cc      c          
+   I    c                c     I        
+ g   cc    I   c    c   I    cc     g   
+                                        
+   c    cc     g    cc    g    c        
+ g                                  g   
+                                        

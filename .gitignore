@@ -1,0 +1,8 @@
+game/.godot/
+game/.import/
+game/bin/
+game/obj/
+game/.mono/
+build/
+*.tmp
+game/android/
