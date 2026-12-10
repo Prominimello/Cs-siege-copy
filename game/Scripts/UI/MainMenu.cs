@@ -4,67 +4,125 @@ using System.Linq;
 
 namespace BreachProtocol;
 
-/// <summary>Main menu shell: header with tabs (Play, Operators, Shop, Stats, Settings) + credits.</summary>
+/// <summary>
+/// Main menu shell: live 3D backdrop, header with animated tab bar (Play, Operators, Shop, Stats, Settings),
+/// player card and credits. Tabs slide/fade in.
+/// </summary>
 public partial class MainMenu : Control
 {
     Control _content;
-    Label _credits;
+    Label _credits, _level;
     readonly string[] _tabs = { "PLAY", "OPERATORS", "SHOP", "STATS", "SETTINGS" };
     readonly Button[] _tabButtons = new Button[5];
+    ColorRect _underline;
+    MenuScene _scene;
+    ColorRect _shade;
     public static MainMenu I;
-    int _tab;
+    int _tab = -1;
 
     public override void _Ready()
     {
         I = this;
         Ui.Full(this);
         Ui.FitViewport(this);
-        var bg = Ui.Full(new ColorRect { Color = Ui.Bg });
-        AddChild(bg);
+        AddChild(Ui.Full(new ColorRect { Color = Ui.Bg }));
+        _scene = Ui.Full(new MenuScene());
+        AddChild(_scene);
+        // readability: darken towards the edges, more on the left where most UI sits
+        var grad = new Gradient();
+        grad.SetColor(0, new Color(0.02f, 0.03f, 0.04f, 0.92f));
+        grad.SetColor(1, new Color(0.02f, 0.03f, 0.04f, 0.25f));
+        grad.AddPoint(0.55f, new Color(0.02f, 0.03f, 0.04f, 0.55f));
+        AddChild(Ui.Full(new TextureRect { Texture = new GradientTexture2D { Gradient = grad, Width = 256, Height = 8 }, StretchMode = TextureRect.StretchModeEnum.Scale, MouseFilter = MouseFilterEnum.Ignore }));
+        _shade = Ui.Full(new ColorRect { Color = new Color(0.03f, 0.04f, 0.05f, 0f), MouseFilter = MouseFilterEnum.Ignore });
+        AddChild(_shade);
         AddChild(Ui.Full(new MenuBackdrop()));
 
         var root = Ui.Full(Ui.V(0));
         AddChild(root);
-        var header = Ui.P(new Color(0.05f, 0.06f, 0.08f, 0.95f), 0, 0, null, 14);
+        // ---- header
+        var header = Ui.P(new Color(0.03f, 0.04f, 0.06f, 0.82f), 0, 0, null, 14);
         root.AddChild(header);
-        var hb = Ui.H(14);
+        var hb = Ui.H(6);
         header.AddChild(hb);
-        var logo = Ui.L("BREACH//PROTOCOL", 26, Ui.Accent);
-        hb.AddChild(logo);
-        hb.AddChild(Ui.Spacer(20));
+        var logoBox = Ui.V(-6);
+        var logo = Ui.L("BREACH//PROTOCOL", 28, Ui.Accent);
+        logo.AddThemeConstantOverride("outline_size", 0);
+        logoBox.AddChild(logo);
+        logoBox.AddChild(Ui.L("TACTICAL  OPERATIONS", 11, Ui.Dim));
+        hb.AddChild(logoBox);
+        hb.AddChild(Ui.Spacer(26));
+        var tabsHolder = new Control { CustomMinimumSize = new Vector2(0, 50) * Ui.Scale };
+        var tabRow = Ui.H(2);
+        tabsHolder.AddChild(tabRow);
         for (int i = 0; i < _tabs.Length; i++)
         {
             int idx = i;
-            var b = Ui.B(_tabs[i], () => ShowTab(idx), 18, new Color(0, 0, 0, 0), new Vector2(Boot.IsMobile ? 130 : 150, 44));
+            var b = Ui.Flat(_tabs[i], () => ShowTab(idx), 18, new Vector2(Boot.IsMobile ? 128 : 146, 50));
             _tabButtons[i] = b;
-            hb.AddChild(b);
+            tabRow.AddChild(b);
         }
+        tabRow.Resized += () => tabsHolder.CustomMinimumSize = new Vector2(tabRow.Size.X, 50 * Ui.Scale);
+        _underline = new ColorRect { Color = Ui.Accent, Size = new Vector2(60, 3), MouseFilter = MouseFilterEnum.Ignore };
+        tabsHolder.AddChild(_underline);
+        hb.AddChild(tabsHolder);
         hb.AddChild(Ui.Spacer(0, 0, true));
-        _credits = Ui.L("", 20, Ui.Accent);
-        hb.AddChild(_credits);
-        if (!Boot.IsMobile) hb.AddChild(Ui.B("QUIT", () => { Profile.Save(); GetTree().Quit(); }, 16, new Color(0.25f, 0.08f, 0.08f)));
-        else hb.AddChild(Ui.B("EXIT", () => { Profile.Save(); GetTree().Quit(); }, 16, new Color(0.25f, 0.08f, 0.08f)));
+        // player card
+        var card = Ui.P(new Color(1, 1, 1, 0.04f), 6, 1, new Color(1, 1, 1, 0.08f), 10);
+        var cardRow = Ui.H(10);
+        card.AddChild(cardRow);
+        cardRow.AddChild(IconRect.Make(Profile.D.EquippedAttacker, "op", Ui.AttackCol, 34));
+        var cardText = Ui.V(-4);
+        cardRow.AddChild(cardText);
+        _level = Ui.L("", 13, Ui.Dim);
+        cardText.AddChild(Ui.L("OPERATOR", 15));
+        cardText.AddChild(_level);
+        hb.AddChild(card);
+        var cred = Ui.P(new Color(Ui.Accent, 0.12f), 16, 1, new Color(Ui.Accent, 0.5f), 12);
+        _credits = Ui.L("", 18, Ui.Accent);
+        cred.AddChild(_credits);
+        hb.AddChild(cred);
+        hb.AddChild(Ui.Spacer(6));
+        hb.AddChild(Ui.B(Boot.IsMobile ? "EXIT" : "QUIT", () => { Profile.Save(); GetTree().Quit(); }, 15, new Color(0.25f, 0.08f, 0.08f), new Vector2(84, 46)));
+        var line = new ColorRect { Color = new Color(1, 1, 1, 0.06f), CustomMinimumSize = new Vector2(0, 1) };
+        root.AddChild(line);
 
         _content = new MarginContainer();
-        _content.AddThemeConstantOverride("margin_left", 24);
-        _content.AddThemeConstantOverride("margin_right", 24);
-        _content.AddThemeConstantOverride("margin_top", 16);
-        _content.AddThemeConstantOverride("margin_bottom", 16);
+        _content.AddThemeConstantOverride("margin_left", 28);
+        _content.AddThemeConstantOverride("margin_right", 28);
+        _content.AddThemeConstantOverride("margin_top", 18);
+        _content.AddThemeConstantOverride("margin_bottom", 18);
         _content.SizeFlagsVertical = SizeFlags.ExpandFill;
         root.AddChild(_content);
-        ShowTab(0);
+        CallDeferred(MethodName.ShowTab, 0);
         SoundBank.I?.PlayMusic("music_menu");
     }
 
-
-    public override void _Process(double delta) => _credits.Text = $"◈ {Profile.D.Credits:N0} INGRAM";
+    public override void _Process(double delta)
+    {
+        _credits.Text = $"◈ {Profile.D.Credits:N0}";
+        var st = Profile.D.Stats;
+        int xp = st.Kills * 10 + st.Wins * 50 + st.Matches * 20;
+        _level.Text = $"LEVEL {1 + xp / 300}  ·  {st.Wins}W {st.Losses}L";
+        // underline follows the active tab
+        if (_tab >= 0 && _tabButtons[_tab] != null)
+        {
+            var b = _tabButtons[_tab];
+            var want = new Vector2(b.Position.X + 18, b.Size.Y - 4);
+            float wantW = b.Size.X - 36;
+            float k = Mathf.Min(1, (float)delta * 14);
+            _underline.Position = _underline.Position.Lerp(want, k);
+            _underline.Size = new Vector2(Mathf.Lerp(_underline.Size.X, wantW, k), 3);
+        }
+    }
 
     public void ShowTab(int i)
     {
+        bool changed = i != _tab;
         _tab = i;
         Ui.Clear(_content);
         for (int k = 0; k < _tabButtons.Length; k++)
-            _tabButtons[k].AddThemeColorOverride("font_color", k == i ? Ui.Accent : Ui.Text);
+            _tabButtons[k].AddThemeColorOverride("font_color", k == i ? Colors.White : Ui.Dim);
         Control tab = i switch
         {
             0 => new PlayTab(),
@@ -73,22 +131,44 @@ public partial class MainMenu : Control
             3 => new StatsTab(),
             _ => new SettingsTab(),
         };
-        tab.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        tab.SizeFlagsVertical = SizeFlags.ExpandFill;
-        _content.AddChild(tab);
+        // the 3D scene is the star on the play tab; dimmed behind busier tabs
+        var tw = CreateTween();
+        tw.TweenProperty(_shade, "color:a", i == 0 ? 0f : 0.55f, 0.35f);
+        if (i != 0) _scene.Focus = 0;
+        Present(tab, changed);
     }
+
+    void Present(Control c, bool animate)
+    {
+        c.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        c.SizeFlagsVertical = SizeFlags.ExpandFill;
+        _content.AddChild(c);
+        if (!animate) return;
+        c.Modulate = new Color(1, 1, 1, 0);
+        var tw = c.CreateTween().SetParallel();
+        tw.TweenProperty(c, "modulate:a", 1f, 0.28f).SetEase(Tween.EaseType.Out);
+        // containers own position, so slide a visual offset via a short delayed fade of children instead
+        int n = 0;
+        foreach (var ch in c.GetChildren())
+        {
+            if (ch is not Control cc) continue;
+            cc.Modulate = new Color(1, 1, 1, 0);
+            tw.TweenProperty(cc, "modulate:a", 1f, 0.3f).SetDelay(0.05f + n * 0.06f);
+            n++;
+        }
+    }
+
+    public void SetSceneFocus(float f) { if (_scene != null) _scene.Focus = f; }
 
     /// <summary>Replace the current tab content with a sub screen (gunsmith etc).</summary>
     public void Push(Control c)
     {
         Ui.Clear(_content);
-        c.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        c.SizeFlagsVertical = SizeFlags.ExpandFill;
-        _content.AddChild(c);
+        Present(c, true);
     }
 }
 
-/// <summary>Animated subtle backdrop lines.</summary>
+/// <summary>Subtle animated scanlines + accent edge over the backdrop.</summary>
 public partial class MenuBackdrop : Control
 {
     float _t;
@@ -97,58 +177,138 @@ public partial class MenuBackdrop : Control
     public override void _Draw()
     {
         var s = Size;
-        for (int i = 0; i < 14; i++)
+        for (int i = 0; i < 10; i++)
         {
-            float y = (i * 97 + _t * 12) % (s.Y + 200) - 100;
-            DrawLine(new Vector2(0, y), new Vector2(s.X, y + 180), new Color(1, 0.65f, 0.1f, 0.025f), 2);
+            float y = (i * 131 + _t * 10) % (s.Y + 200) - 100;
+            DrawLine(new Vector2(0, y), new Vector2(s.X, y + 220), new Color(1, 0.65f, 0.1f, 0.018f), 2);
         }
-        DrawRect(new Rect2(0, s.Y - 4, s.X, 4), new Color(Ui.Accent, 0.3f));
+        float sweep = (_t * 0.12f) % 1f;
+        DrawRect(new Rect2(0, s.Y - 3, s.X, 3), new Color(Ui.Accent, 0.18f));
+        DrawRect(new Rect2(s.X * sweep - 120, s.Y - 3, 240, 3), new Color(Ui.Accent, 0.55f));
+    }
+}
+
+/// <summary>Draws a map's ground-floor layout (and faint upper floor) from its .txt file: used as a thumbnail.</summary>
+public partial class MapThumb : Control
+{
+    public string MapId;
+    List<string[]> _floors;
+    public override void _Ready()
+    {
+        MouseFilter = MouseFilterEnum.Ignore;
+        _floors = new List<string[]>();
+        var path = $"res://Maps/{MapId}.txt";
+        if (!FileAccess.FileExists(path)) return;
+        using var f = FileAccess.Open(path, FileAccess.ModeFlags.Read);
+        var cur = new List<string>();
+        foreach (var line in f.GetAsText().Replace("\r", "").Split('\n'))
+        {
+            if (line.StartsWith("=")) { _floors.Add(cur.ToArray()); cur = new List<string>(); }
+            else cur.Add(line);
+        }
+        _floors.Add(cur.ToArray());
+    }
+
+    public override void _Draw()
+    {
+        DrawRect(new Rect2(Vector2.Zero, Size), new Color(0.04f, 0.05f, 0.07f, 0.9f));
+        if (_floors == null || _floors.Count == 0) return;
+        int h = _floors.Max(fl => fl.Length), w = _floors.SelectMany(fl => fl).DefaultIfEmpty("").Max(r => r.Length);
+        if (w == 0 || h == 0) return;
+        float s = Mathf.Min(Size.X / w, Size.Y / h);
+        var off = (Size - new Vector2(w, h) * s) / 2;
+        for (int fi = _floors.Count - 1; fi >= 0; fi--)
+        {
+            var rows = _floors[fi];
+            float a = fi == 0 ? 1f : 0.35f;
+            var shift = new Vector2(fi * s * 0.6f, -fi * s * 0.6f);
+            for (int y = 0; y < rows.Length; y++)
+                for (int x = 0; x < rows[y].Length; x++)
+                {
+                    char ch = rows[y][x];
+                    Color? c = ch switch
+                    {
+                        '#' or 'R' => new Color(0.78f, 0.8f, 0.84f, 0.9f * a),
+                        'W' => new Color(0.75f, 0.52f, 0.3f, 0.9f * a),
+                        'w' or 'G' => new Color(0.45f, 0.7f, 0.95f, 0.8f * a),
+                        'A' => new Color(Ui.AttackCol, 0.55f * a),
+                        'B' => new Color(Ui.DefenseCol, 0.55f * a),
+                        '~' => new Color(0.15f, 0.35f, 0.5f, 0.7f),
+                        'K' => new Color(0.6f, 0.3f, 0.2f, 0.8f),
+                        't' => new Color(0.25f, 0.45f, 0.2f, 0.8f),
+                        'a' => new Color(Ui.AttackCol, 0.9f),
+                        '.' or 'd' or 'H' or 'P' or 'T' or 'S' or 'U' or 'k' or 'b' or 'L' => fi == 0 ? new Color(1, 1, 1, 0.07f) : null,
+                        _ => null
+                    };
+                    if (c.HasValue) DrawRect(new Rect2(off + shift + new Vector2(x, y) * s, new Vector2(s + 0.3f, s + 0.3f)), c.Value);
+                }
+        }
     }
 }
 
 // =====================================================================================
 public partial class PlayTab : HBoxContainer
 {
-    VBoxContainer _maps, _options;
+    VBoxContainer _modes, _maps, _options;
     Label _desc;
+    static readonly (GameMode m, string name, string tag, string desc)[] Modes =
+    {
+        (GameMode.Bomb, "BOMB", "5v5 · ROUNDS · NO RESPAWN", "Attack plants, defense defuses. Two sites close together. The plant must START before the clock hits zero; defusers need enough time left on the bomb."),
+        (GameMode.Hostage, "HOSTAGE", "5v5 · ROUNDS · NO RESPAWN", "One room holds the hostage (it changes every round). Attack must grab them and get them out to an extraction zone. Defense stops them."),
+        (GameMode.Point, "CAPTURE POINT", "TEAM DEATHMATCH · RESPAWNS", "Respawns on. Only one team in the zone = points every 2 seconds, more players = more points. Contested = nobody scores."),
+        (GameMode.GunGame, "GUN GAME", "FREE FOR ALL · RESPAWNS", "Every kill gives you the next gun. Same path for everyone, new path each match, the final weapon is always the knife."),
+    };
 
     public override void _Ready()
     {
-        AddThemeConstantOverride("separation", 20);
+        AddThemeConstantOverride("separation", 22);
         MatchConfig.Mode = (GameMode)Profile.D.LastMode;
-        // modes
-        var modes = Ui.V(10);
-        modes.CustomMinimumSize = new Vector2(360, 0) * Ui.Scale;
-        AddChild(modes);
-        modes.AddChild(Ui.L("GAME MODE", 16, Ui.Dim));
-        foreach (var (m, name, d) in new[]
-        {
-            (GameMode.Bomb, "BOMB", "Attack plants, defense defuses. Two sites close together. Plant must START before the clock hits zero; defusers need enough time left on the bomb."),
-            (GameMode.Hostage, "HOSTAGE", "One room holds the hostage (changes every round). Attack must grab them and get them out to an extraction zone. Defense stops them."),
-            (GameMode.Point, "CAPTURE POINT", "Team deathmatch with respawns. Only one team in the zone = points every 2 seconds, more players = more points. Contested = nobody scores."),
-            (GameMode.GunGame, "GUN GAME", "Free for all. Every kill gives you the next gun. Same path for everyone, new path each match, final weapon is always the knife."),
-        })
-        {
-            var b = Ui.B(name, () => { MatchConfig.Mode = m; Profile.D.LastMode = (int)m; Profile.Save(); MainMenu.I?.ShowTab(0); }, 22, MatchConfig.Mode == m ? Ui.Accent.Darkened(0.5f) : null, new Vector2(340, 64));
-            modes.AddChild(b);
-            if (MatchConfig.Mode == m) _desc = Ui.L(d, 15, Ui.Dim);
-        }
-        _desc ??= Ui.L("", 15, Ui.Dim);
+        // ---- modes
+        var left = Ui.V(10);
+        left.CustomMinimumSize = new Vector2(330, 0) * Ui.Scale;
+        AddChild(left);
+        left.AddChild(Ui.Header("GAME MODE"));
+        _modes = Ui.V(8);
+        left.AddChild(_modes);
+        _desc = Ui.L("", 14, Ui.Dim);
         _desc.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-        _desc.CustomMinimumSize = new Vector2(340, 120) * Ui.Scale;
-        modes.AddChild(_desc);
+        _desc.CustomMinimumSize = new Vector2(320, 90) * Ui.Scale;
+        left.AddChild(_desc);
+        left.AddChild(Ui.Spacer(0, 0, true));
+        // test range: works on desktop and mobile (touch controls)
+        var range = Ui.Card("TEST RANGE", "Try every gun · aim, shoot, inspect" + (Boot.IsMobile ? " · touch controls" : ""), false, Ui.Good, () => Main.I.StartRange(), new Vector2(320, 70));
+        left.AddChild(range);
 
+        // ---- maps
         var mid = Ui.V(10);
         mid.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         AddChild(mid);
-        mid.AddChild(Ui.L("MAP", 16, Ui.Dim));
-        _maps = Ui.V(8);
-        mid.AddChild(_maps);
+        mid.AddChild(Ui.Header("MAP"));
+        var scroll = new ScrollContainer { SizeFlagsVertical = SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+        mid.AddChild(scroll);
+        _maps = Ui.V(10);
+        _maps.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        scroll.AddChild(_maps);
 
+        // ---- options
+        var optPanel = Ui.P(new Color(0.05f, 0.06f, 0.08f, 0.78f), 10, 1, new Color(1, 1, 1, 0.06f), 18);
+        optPanel.CustomMinimumSize = new Vector2(390, 0) * Ui.Scale;
+        AddChild(optPanel);
         _options = Ui.V(10);
-        _options.CustomMinimumSize = new Vector2(380, 0) * Ui.Scale;
-        AddChild(_options);
+        optPanel.AddChild(_options);
         if (MapBuilder.Themes.ContainsKey(Profile.D.LastMap)) MatchConfig.Map = Profile.D.LastMap;
+        RefreshModes();
+    }
+
+    void RefreshModes()
+    {
+        Ui.Clear(_modes);
+        foreach (var (m, name, tag, d) in Modes)
+        {
+            bool sel = MatchConfig.Mode == m;
+            _modes.AddChild(Ui.Card(name, tag, sel, Ui.Accent, () => { MatchConfig.Mode = m; Profile.D.LastMode = (int)m; Profile.Save(); RefreshModes(); }, new Vector2(320, 66)));
+            if (sel) _desc.Text = d;
+        }
         RefreshMaps();
     }
 
@@ -157,12 +317,35 @@ public partial class PlayTab : HBoxContainer
         Ui.Clear(_maps);
         var maps = MapBuilder.MapsFor(MatchConfig.Mode).ToList();
         if (!maps.Any(t => t.Id == MatchConfig.Map)) MatchConfig.Map = maps[0].Id;
+        var grid = new GridContainer { Columns = 2, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        grid.AddThemeConstantOverride("h_separation", 12);
+        grid.AddThemeConstantOverride("v_separation", 12);
+        _maps.AddChild(grid);
         foreach (var t in maps)
         {
-            var row = Ui.B($"{t.Name.ToUpper()}\n{t.Desc}", () => { MatchConfig.Map = t.Id; Profile.D.LastMap = t.Id; RefreshMaps(); }, 18,
-                MatchConfig.Map == t.Id ? Ui.Accent.Darkened(0.55f) : null, new Vector2(400, 78));
-            row.Alignment = HorizontalAlignment.Left;
-            _maps.AddChild(row);
+            bool sel = MatchConfig.Map == t.Id;
+            var b = new Button { FocusMode = FocusModeEnum.None, CustomMinimumSize = new Vector2(250, 210) * Ui.Scale, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            var c = sel ? new Color(Ui.Accent, 0.16f) : new Color(0.07f, 0.08f, 0.1f, 0.85f);
+            b.AddThemeStyleboxOverride("normal", Ui.Box(c, 8, sel ? 2 : 1, sel ? Ui.Accent : new Color(1, 1, 1, 0.07f), 10));
+            b.AddThemeStyleboxOverride("hover", Ui.Box(c.Lightened(0.08f), 8, 2, Ui.Accent, 10));
+            b.AddThemeStyleboxOverride("pressed", Ui.Box(c.Darkened(0.1f), 8, 2, Ui.Accent, 10));
+            var v = Ui.V(4);
+            v.MouseFilter = MouseFilterEnum.Ignore;
+            Ui.Full(v);
+            v.OffsetLeft = v.OffsetTop = 10; v.OffsetRight = v.OffsetBottom = -10;
+            b.AddChild(v);
+            var thumb = new MapThumb { MapId = t.Id, CustomMinimumSize = new Vector2(0, 120) * Ui.Scale, SizeFlagsVertical = SizeFlags.ExpandFill };
+            v.AddChild(thumb);
+            var name = Ui.L(t.Name.ToUpper(), 18, sel ? Ui.Accent : Colors.White); name.MouseFilter = MouseFilterEnum.Ignore;
+            v.AddChild(name);
+            int floors = 1;
+            if (FileAccess.FileExists($"res://Maps/{t.Id}.txt")) { using var f = FileAccess.Open($"res://Maps/{t.Id}.txt", FileAccess.ModeFlags.Read); floors = 1 + f.GetAsText().Split('\n').Count(l => l.StartsWith("=")); }
+            var desc = Ui.L($"{t.Desc}  ·  {(floors > 1 ? floors + " FLOORS" : "1 FLOOR")}", 12, Ui.Dim); desc.MouseFilter = MouseFilterEnum.Ignore;
+            desc.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            v.AddChild(desc);
+            b.Pressed += () => { SoundBank.Play2D("ui_click", -6); MatchConfig.Map = t.Id; Profile.D.LastMap = t.Id; RefreshMaps(); };
+            Ui.Hoverable(b);
+            grid.AddChild(b);
         }
         RefreshOptions();
     }
@@ -171,15 +354,16 @@ public partial class PlayTab : HBoxContainer
     {
         Ui.Clear(_options);
         var s = Profile.D.Settings;
-        _options.AddChild(Ui.L("MATCH SETTINGS", 16, Ui.Dim));
+        _options.AddChild(Ui.Header("MATCH SETTINGS"));
         bool teams = MatchConfig.Mode != GameMode.GunGame;
         if (teams && !Boot.IsMobile)
         {
             _options.AddChild(Ui.L("Your side", 14, Ui.Dim));
             var sides = Ui.H(8);
-            sides.AddChild(Ui.B("ATTACK", () => { MatchConfig.PlayerSide = Side.Attack; RefreshOptions(); }, 16, MatchConfig.PlayerSide == Side.Attack ? Ui.AttackCol.Darkened(0.5f) : null, new Vector2(180, 46)));
-            sides.AddChild(Ui.B("DEFENSE", () => { MatchConfig.PlayerSide = Side.Defense; RefreshOptions(); }, 16, MatchConfig.PlayerSide == Side.Defense ? Ui.DefenseCol.Darkened(0.5f) : null, new Vector2(180, 46)));
+            sides.AddChild(Ui.B("ATTACK", () => { MatchConfig.PlayerSide = Side.Attack; RefreshOptions(); }, 16, MatchConfig.PlayerSide == Side.Attack ? Ui.AttackCol.Darkened(0.5f) : null, new Vector2(170, 46)));
+            sides.AddChild(Ui.B("DEFENSE", () => { MatchConfig.PlayerSide = Side.Defense; RefreshOptions(); }, 16, MatchConfig.PlayerSide == Side.Defense ? Ui.DefenseCol.Darkened(0.5f) : null, new Vector2(170, 46)));
             _options.AddChild(sides);
+            MainMenu.I?.SetSceneFocus(MatchConfig.PlayerSide == Side.Attack ? -1 : 1);
         }
         var sizeLbl = Ui.L(teams ? $"Players per team: {MatchConfig.TeamSize}" : $"Players: {MatchConfig.TeamSize * 2}", 14, Ui.Dim);
         _options.AddChild(sizeLbl);
@@ -190,7 +374,7 @@ public partial class PlayTab : HBoxContainer
         for (int i = 0; i < 4; i++)
         {
             int k = i;
-            diff.AddChild(Ui.B(dn[i], () => { s.BotDifficulty = k; Profile.Save(); RefreshOptions(); }, 14, s.BotDifficulty == i ? Ui.Accent.Darkened(0.5f) : null, new Vector2(88, 40)));
+            diff.AddChild(Ui.B(dn[i], () => { s.BotDifficulty = k; Profile.Save(); RefreshOptions(); }, 14, s.BotDifficulty == i ? Ui.Accent.Darkened(0.5f) : null, new Vector2(82, 40)));
         }
         _options.AddChild(diff);
         if (!Boot.IsMobile)
@@ -200,10 +384,15 @@ public partial class PlayTab : HBoxContainer
             spec.Toggled += v => MatchConfig.Spectate = v;
             _options.AddChild(spec);
         }
-        else _options.AddChild(Ui.L("Mobile: matches are AI vs AI to watch.\nUse ◀ ▶ to switch players, ❚❚ to pause or leave.", 14, Ui.Dim));
-        _options.AddChild(Ui.Spacer(0, 20));
-        _options.AddChild(Ui.B(Boot.IsMobile ? "WATCH MATCH" : "DEPLOY", () => { Profile.Save(); Main.I.StartMatch(); }, 28, Ui.Accent.Darkened(0.35f), new Vector2(360, 80)));
-        _options.AddChild(Ui.L("WASD move · Shift sprint · C crouch · Z prone · Q/E lean\nRMB aim · R reload · T inspect · F interact · V melee\n1/2/3 weapons · G/B gadgets · Tab scores · Esc pause", 13, Ui.Dim));
+        else _options.AddChild(Ui.L("Matches on mobile are AI vs AI to watch.\n◀ ▶ switch players · CAM changes view · ❚❚ pause/leave", 13, Ui.Dim));
+        _options.AddChild(Ui.Spacer(0, 0, true));
+        var theme = MapBuilder.Themes[MatchConfig.Map];
+        _options.AddChild(Ui.L($"{Modes.First(x => x.m == MatchConfig.Mode).name}  ·  {theme.Name.ToUpper()}", 15, Ui.Accent));
+        var deploy = Ui.B(Boot.IsMobile ? "▶  WATCH MATCH" : "▶  DEPLOY", () => { Profile.Save(); Main.I.StartMatch(); }, 28, Ui.Accent.Darkened(0.3f), new Vector2(350, 78));
+        Ui.Pulse(deploy);
+        _options.AddChild(deploy);
+        if (!Boot.IsMobile)
+            _options.AddChild(Ui.L("WASD move · Shift sprint · C crouch · Z prone · Q/E lean\nRMB aim · R reload · T inspect · F interact · V melee\n1/2/3 weapons · G/B gadgets · Tab scores · Esc pause", 12, Ui.Dim));
     }
 }
 

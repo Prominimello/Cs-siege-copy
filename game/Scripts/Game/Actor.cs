@@ -42,7 +42,7 @@ public partial class Actor : CharacterBody3D
         _rayQ.From = from; _rayQ.To = to; _rayQ.CollisionMask = mask; _rayQ.Exclude = ExcludeRids;
         return GetWorld3D().DirectSpaceState.IntersectRay(_rayQ).Count > 0;
     }
-    public RigidBody3D Corpse;
+    public Ragdoll Corpse;
 
     // ---------------------------------------------------------------- inventory
     public readonly WeaponState[] Weapons = new WeaponState[3];
@@ -295,19 +295,24 @@ public partial class Actor : CharacterBody3D
         var localV = GlobalBasis.Inverse() * Velocity;
         float dirSign = localV.Z > 0.3f ? -1 : 1;
 
+        // Bones hang down -Y; a positive X rotation swings a limb FORWARD (-Z), negative swings it back.
+        // Knees therefore bend with a NEGATIVE shin rotation (foot goes behind the knee).
         float hipsY = 0.95f, hipsPitch = 0, thighBase = 0, shinBase = 0;
-        if (Stance == StanceKind.Crouch) { hipsY = 0.6f; thighBase = -75; shinBase = 95; }
+        if (Stance == StanceKind.Crouch) { hipsY = 0.6f; thighBase = 78; shinBase = -98; }
         if (Stance == StanceKind.Prone) { hipsY = 0.2f; hipsPitch = -85; }
         Hips.Position = Hips.Position.Lerp(new Vector3(0, hipsY, Stance == StanceKind.Prone ? 0.45f : 0), delta * 10);
         var hr = Hips.RotationDegrees;
         hr.X = Mathf.Lerp(hr.X, hipsPitch, delta * 10);
         Hips.RotationDegrees = hr;
 
-        float legAmp = Stance == StanceKind.Prone ? 8 : 32;
-        LegL.RotationDegrees = new Vector3(thighBase + swing * legAmp * dirSign, 0, 0);
-        LegR.RotationDegrees = new Vector3(thighBase - swing * legAmp * dirSign, 0, 0);
-        ShinL.RotationDegrees = new Vector3(shinBase + Mathf.Max(0, -swing) * 40, 0, 0);
-        ShinR.RotationDegrees = new Vector3(shinBase + Mathf.Max(0, swing) * 40, 0, 0);
+        float legAmp = Stance == StanceKind.Prone ? 8 : (Stance == StanceKind.Crouch ? 18 : 30);
+        float sL = swing * dirSign, sR = -swing * dirSign;
+        LegL.RotationDegrees = new Vector3(thighBase + sL * legAmp, 0, 0);
+        LegR.RotationDegrees = new Vector3(thighBase + sR * legAmp, 0, 0);
+        // the knee folds most while the leg swings back through the stride
+        float bend = Stance == StanceKind.Prone ? 10 : 45;
+        ShinL.RotationDegrees = new Vector3(shinBase - Mathf.Max(0, -sL) * bend - Mathf.Abs(swing) * 6, 0, 0);
+        ShinR.RotationDegrees = new Vector3(shinBase - Mathf.Max(0, -sR) * bend - Mathf.Abs(swing) * 6, 0, 0);
 
         // torso: pitch follows aim (prone compensates), lean rolls
         float aimPitchDeg = Mathf.RadToDeg(Pitch);
@@ -315,41 +320,31 @@ public partial class Actor : CharacterBody3D
         Torso.RotationDegrees = new Vector3(torsoPitch, 0, -Lean * 22);
         Head.RotationDegrees = new Vector3(Stance == StanceKind.Prone ? aimPitchDeg * 0.3f : aimPitchDeg * 0.4f, 0, 0);
 
-        // arms hold the weapon forward
-        float armPitch = Stance == StanceKind.Prone ? -10 : (-80 + aimPitchDeg * 0.25f);
         bool melee = Cur?.IsMelee ?? false;
-        if (melee)
-        {
-            ArmR.RotationDegrees = new Vector3(-60 + swing * 5, 0, 8);
-            ArmL.RotationDegrees = new Vector3(swing * 25, 0, -8);
-            ForearmR.RotationDegrees = new Vector3(-30, 0, 0);
-            ForearmL.RotationDegrees = new Vector3(-20, 0, 0);
-        }
-        else if (Sprinting)
-        {
-            ArmR.RotationDegrees = new Vector3(-35 - swing * 15, 0, 15);
-            ArmL.RotationDegrees = new Vector3(-55 + swing * 15, 0, -25);
-            ForearmR.RotationDegrees = new Vector3(-50, 0, 0);
-            ForearmL.RotationDegrees = new Vector3(-60, 0, 0);
-        }
-        else
-        {
-            ArmR.RotationDegrees = new Vector3(armPitch + 20, 0, 18);
-            ArmL.RotationDegrees = new Vector3(armPitch, 0, -38);
-            ForearmR.RotationDegrees = new Vector3(-45, 0, 0);
-            ForearmL.RotationDegrees = new Vector3(-12, 0, 0);
-        }
         if (WeaponPivot != null)
         {
             float wp = Stance == StanceKind.Prone ? -torsoPitch + aimPitchDeg : aimPitchDeg - torsoPitch;
-            WeaponPivot.RotationDegrees = Sprinting ? new Vector3(-30, 40, 0) : new Vector3(wp, 0, 0);
-            WeaponPivot.Position = melee ? new Vector3(0.22f, 0.12f, -0.3f) : new Vector3(0.12f, 0.36f, -0.3f);
+            WeaponPivot.RotationDegrees = Sprinting ? new Vector3(-25, 35, 0) : new Vector3(wp, 0, 0);
+            WeaponPivot.Position = melee ? new Vector3(0.24f, 0.18f, -0.32f) : (Sprinting ? new Vector3(0.08f, 0.26f, -0.26f) : new Vector3(0.12f, 0.36f, -0.3f));
         }
-        if (Reloading && HeldModel != null) HeldModel.RotationDegrees = new Vector3(15, 0, 25);
-        else if (HeldModel != null) HeldModel.RotationDegrees = Vector3.Zero;
-        // hands on the gun (two-bone IK); sprinting / melee / reloading keep the hand-authored poses
-        if (!melee && !Sprinting && !Reloading && Stance != StanceKind.Prone && HeldModel != null && Body != null && Body.Visible)
-            RigIK.HoldWeapon(ArmL, ForearmL, ArmR, ForearmR, HeldModel, Body);
+        if (HeldModel != null) HeldModel.RotationDegrees = Reloading ? new Vector3(18, 0, 28) : Vector3.Zero;
+
+        // arms: hands always solve onto the weapon (two-bone IK) so nothing ever flails backwards
+        if (HeldModel != null && GodotObject.IsInstanceValid(HeldModel) && HeldModel.IsInsideTree())
+        {
+            if (melee)
+            {
+                RigIK.HoldOneHand(ArmR, ForearmR, HeldModel, Body, true);
+                ArmL.RotationDegrees = new Vector3(15 + swing * 20, 0, -10);
+                ForearmL.RotationDegrees = new Vector3(35, 0, 0);
+            }
+            else RigIK.HoldWeapon(ArmL, ForearmL, ArmR, ForearmR, HeldModel, Body);
+        }
+        else
+        {
+            ArmR.RotationDegrees = new Vector3(-swing * 20, 0, 8); ForearmR.RotationDegrees = new Vector3(15, 0, 0);
+            ArmL.RotationDegrees = new Vector3(swing * 20, 0, -8); ForearmL.RotationDegrees = new Vector3(15, 0, 0);
+        }
     }
 
     // ================================================================ firing
@@ -394,6 +389,20 @@ public partial class Actor : CharacterBody3D
     }
 
     protected virtual void OnFired(WeaponState w) { }
+
+    /// <summary>Quick knife swing without switching weapons (V). Used by players and bots.</summary>
+    public bool QuickMelee(Vector3 origin, Vector3 dir)
+    {
+        var k = Weapons.Length > 2 ? Weapons[2] : null;
+        if (!Alive || k == null || Busy || Reloading || Time < k.NextFire || Time < SwitchEnd) return false;
+        k.NextFire = Time + 0.7f;
+        SoundBank.Play3D("knife_swing", origin, -4, Rng.RandfRange(0.9f, 1.1f), 20);
+        bool hit = Combat.Melee(this, origin, dir, k.Def.Damage, k.Def.Id);
+        OnQuickMelee(hit);
+        return true;
+    }
+
+    protected virtual void OnQuickMelee(bool hit) { }
     protected virtual void OnMelee(bool hit) { }
 
     void MeleeAttack(Vector3 origin, Vector3 dir)
@@ -457,7 +466,7 @@ public partial class Actor : CharacterBody3D
     public virtual void TakeDamage(float dmg, BodyPart part, Actor attacker, Vector3 point, Vector3 dir, DmgType type, string weaponId, float dist)
     {
         if (!Alive) return;
-        if (Match != null && Match.RoundBased && Match.State == MatchController.Phase.Prep) return;   // nobody can be hurt during prep
+        if (Match != null && Match.InPrep) return;   // nobody can be hurt during prep
         if (Match != null && attacker != null && attacker != this && attacker.Team == Team && !Match.FriendlyFire) return;
         bool headshot = part == BodyPart.Head && type != DmgType.Explosion && type != DmgType.Fire;
         if (headshot) dmg = 999; // headshots are always a one tap
@@ -541,7 +550,7 @@ public partial class Actor : CharacterBody3D
                 Dismember(part, dir);
         }
 
-        Ragdoll(dir, type == DmgType.Explosion ? 9f : (type == DmgType.Pellet ? 5f : 2.5f));
+        Ragdoll(dir, type == DmgType.Explosion ? 9f : (type == DmgType.Pellet ? 5f : 2.5f), part);
         Match?.OnKilled(this, killer, weaponId, headshot);
         OnDeath();
     }
@@ -602,33 +611,17 @@ public partial class Actor : CharacterBody3D
         Fx.Track(rb, 25f);
     }
 
-    void Ragdoll(Vector3 dir, float force)
+    void Ragdoll(Vector3 dir, float force, BodyPart part)
     {
-        // a single tumbling rigid body is cheap and reads well from first person
         foreach (var h in Hitboxes) if (GodotObject.IsInstanceValid(h)) h.QueueFree();
         Hitboxes.Clear();
         Capsule.Disabled = true;
         CollisionLayer = 0;
         if (Body == null || Fx.Root == null) return;
-        var gt = Body.GlobalTransform;
-        Corpse = new RigidBody3D { Name = "Corpse_" + DisplayName, CollisionLayer = Layers.Debris, CollisionMask = Layers.World | Layers.Destructible, Mass = 70 };
-        Fx.Root.AddChild(Corpse);
-        Corpse.GlobalTransform = gt;
-        RemoveChild(Body);
-        Corpse.AddChild(Body);
-        Body.Transform = Transform3D.Identity;
-        float ch = Stance == StanceKind.Prone ? 0.3f : 1.7f;
-        Corpse.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = new Vector3(0.45f, ch, 0.3f) }, Position = new Vector3(0, ch / 2, 0) });
-        Corpse.CenterOfMassMode = RigidBody3D.CenterOfMassModeEnum.Custom;
-        Corpse.CenterOfMass = new Vector3(0, 0.5f, 0);
         var flat = new Vector3(dir.X, 0, dir.Z).Normalized();
         if (flat.LengthSquared() < 0.01f) flat = -GlobalBasis.Z;
-        Corpse.ApplyImpulse(flat * force * 70 * 0.25f, new Vector3(0, 1.4f, 0));
-        Corpse.AngularVelocity = new Vector3(Rng.RandfRange(-1, 1), Rng.RandfRange(-2, 2), Rng.RandfRange(-1, 1));
-        // limp limbs
-        if (ArmL != null) ArmL.RotationDegrees = new Vector3(Rng.RandfRange(-40, 20), 0, -20);
-        if (ArmR != null) ArmR.RotationDegrees = new Vector3(Rng.RandfRange(-40, 20), 0, 20);
-        if (WeaponPivot != null && HeldModel != null)
+        // the gun drops as its own physics prop
+        if (WeaponPivot != null && HeldModel != null && GodotObject.IsInstanceValid(HeldModel))
         {
             var hm = HeldModel; HeldModel = null;
             var wg = hm.GlobalTransform;
@@ -639,18 +632,26 @@ public partial class Actor : CharacterBody3D
             wrb.AddChild(hm);
             hm.Transform = Transform3D.Identity;
             wrb.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = new Vector3(0.06f, 0.12f, 0.5f) } });
+            wrb.LinearVelocity = Velocity;
             wrb.ApplyImpulse(flat * 4 + Vector3.Up * 2);
-            Fx.Track(wrb, 30f);
+            Fx.Track(wrb, global::BreachProtocol.Ragdoll.Lifetime + 2f);
             if (IsPlayer) ModelFactory.SetLayerRecursive(hm, Layers.VisWorld);
         }
         if (IsPlayer) ModelFactory.SetLayerRecursive(Body, Layers.VisWorld);
+        var body = Body;
+        RemoveChild(body);
+        Fx.Root.AddChild(body);
+        body.GlobalTransform = GlobalTransform * body.Transform;
+        // the body was just reparented: bone poses are preserved because GlobalTransform was restored above
+        Corpse = global::BreachProtocol.Ragdoll.Create(body, Velocity, flat + Vector3.Up * 0.15f, force, part, PartNode(part));
+        Body = null; Hips = Torso = Head = ArmL = ArmR = LegL = LegR = ForearmL = ForearmR = ShinL = ShinR = WeaponPivot = null;
         // blood pool after the body settles
         var corpse = Corpse;
-        GetTree().CreateTimer(1.5f).Timeout += () =>
+        GetTree().CreateTimer(1.6f).Timeout += () =>
         {
-            if (!GodotObject.IsInstanceValid(corpse) || Fx.Root == null) return;
+            if (corpse == null || !GodotObject.IsInstanceValid(corpse) || Fx.Root == null) return;
             var space = corpse.GetWorld3D().DirectSpaceState;
-            var p = corpse.GlobalPosition + Vector3.Up * 0.5f;
+            var p = corpse.Center + Vector3.Up * 0.3f;
             var hit = space.IntersectRay(PhysicsRayQueryParameters3D.Create(p, p + Vector3.Down * 3, Layers.World));
             if (hit.Count > 0) Fx.BloodSplat((Vector3)hit["position"], Vector3.Up, 1.6f);
         };

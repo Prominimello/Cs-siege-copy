@@ -53,7 +53,77 @@ public static class Ui
         b.AddThemeColorOverride("font_hover_color", Colors.White);
         if (min.HasValue) b.CustomMinimumSize = min.Value * Scale;
         b.Pressed += () => { SoundBank.Play2D("ui_click", -6); onPressed?.Invoke(); };
+        Hoverable(b);
+        return b;
+    }
+
+    /// <summary>Small scale-up on hover + hover sound.</summary>
+    public static void Hoverable(Control b, float amount = 1.035f)
+    {
+        b.Resized += () => b.PivotOffset = b.Size / 2;
+        Tween tw = null;
+        void To(float s) { tw?.Kill(); tw = b.CreateTween(); tw.TweenProperty(b, "scale", Vector2.One * s, 0.12f).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out); }
+        b.MouseEntered += () => { SoundBank.Play2D("ui_hover", -14); To(amount); };
+        b.MouseExited += () => To(1f);
+    }
+
+    /// <summary>Slow glow pulse for the main call-to-action.</summary>
+    public static void Pulse(Control c)
+    {
+        var tw = c.CreateTween().SetLoops();
+        tw.TweenProperty(c, "self_modulate", new Color(1.25f, 1.15f, 1f), 0.9f).SetTrans(Tween.TransitionType.Sine);
+        tw.TweenProperty(c, "self_modulate", Colors.White, 0.9f).SetTrans(Tween.TransitionType.Sine);
+    }
+
+    /// <summary>Text-only button (menu tabs).</summary>
+    public static Button Flat(string text, Action onPressed, int size, Vector2 min)
+    {
+        var b = new Button { Text = text, FocusMode = Control.FocusModeEnum.None, Flat = true, CustomMinimumSize = min * Scale };
+        b.AddThemeFontSizeOverride("font_size", (int)(size * Scale));
+        var clear = new StyleBoxEmpty();
+        foreach (var st in new[] { "normal", "hover", "pressed", "focus" }) b.AddThemeStyleboxOverride(st, clear);
+        b.AddThemeColorOverride("font_hover_color", Colors.White);
+        b.AddThemeColorOverride("font_pressed_color", Accent);
+        b.Pressed += () => { SoundBank.Play2D("ui_click", -6); onPressed?.Invoke(); };
         b.MouseEntered += () => SoundBank.Play2D("ui_hover", -14);
+        return b;
+    }
+
+    /// <summary>Section header: small caps label with an accent tick.</summary>
+    public static Control Header(string text)
+    {
+        var h = H(8);
+        h.AddChild(new ColorRect { Color = Accent, CustomMinimumSize = new Vector2(3, 16) * Scale, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter });
+        h.AddChild(L(text, 15, Dim));
+        return h;
+    }
+
+    /// <summary>Selectable card: title + subtitle, accent bar on the left when selected.</summary>
+    public static Button Card(string title, string sub, bool selected, Color accent, Action onPressed, Vector2 min)
+    {
+        var b = new Button { FocusMode = Control.FocusModeEnum.None, CustomMinimumSize = min * Scale };
+        var c = selected ? new Color(accent, 0.16f) : new Color(0.07f, 0.08f, 0.1f, 0.82f);
+        StyleBoxFlat Sb(Color col, int bw)
+        {
+            var sb = Box(col, 6, bw, selected ? accent : new Color(1, 1, 1, 0.07f), 16);
+            sb.BorderWidthLeft = selected ? 5 : Math.Max(1, bw);
+            if (selected) sb.BorderColor = accent;
+            return sb;
+        }
+        b.AddThemeStyleboxOverride("normal", Sb(c, 1));
+        b.AddThemeStyleboxOverride("hover", Sb(c.Lightened(0.08f), 1));
+        b.AddThemeStyleboxOverride("pressed", Sb(c.Darkened(0.1f), 2));
+        var v = V(0);
+        v.MouseFilter = Control.MouseFilterEnum.Ignore;
+        Full(v);
+        v.OffsetLeft = 18; v.OffsetTop = 8; v.OffsetRight = -10; v.OffsetBottom = -8;
+        v.Alignment = BoxContainer.AlignmentMode.Center;
+        var t = L(title, 19, selected ? Colors.White : Text); t.MouseFilter = Control.MouseFilterEnum.Ignore;
+        var s2 = L(sub, 12, selected ? accent : Dim); s2.MouseFilter = Control.MouseFilterEnum.Ignore;
+        v.AddChild(t); v.AddChild(s2);
+        b.AddChild(v);
+        b.Pressed += () => { SoundBank.Play2D("ui_click", -6); onPressed?.Invoke(); };
+        Hoverable(b, 1.02f);
         return b;
     }
 

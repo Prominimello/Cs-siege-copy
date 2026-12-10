@@ -13,7 +13,7 @@ public partial class PlayerController : Actor
     float _stanceToggleCrouch;
     StanceKind _wantStance = StanceKind.Stand;
     bool _adsToggled;
-    public Hud Hud;
+    public IPlayerHud Hud;
     public bool InputEnabled = true;
     public bool Frozen;                 // prep phase lock
     public Vector3 ViewMuzzle => VM?.MuzzlePos ?? EyePos;
@@ -52,16 +52,31 @@ public partial class PlayerController : Actor
             Pitch = Mathf.Clamp(Pitch, Mathf.DegToRad(-88), Mathf.DegToRad(88));
             _mouseDelta += mm.Relative;
         }
-        if (e.IsActionPressed("inspect") && !Reloading && !Ads) VM?.PlayInspect();
+        if (e.IsActionPressed("inspect") && !Reloading && !Ads && !TouchInput.Active) VM?.PlayInspect();
     }
+
+    // input that works for keyboard/mouse and for the on-screen touch controls
+    static bool P(string a) => TouchInput.Active ? TouchInput.IsPressed(a) : Input.IsActionPressed(a);
+    static bool JP(string a) => TouchInput.Active ? TouchInput.JustPressed(a) : Input.IsActionJustPressed(a);
 
     public override void _PhysicsProcess(double delta)
     {
         float dt = (float)delta;
         _time += delta;
         UpdateTimers(dt);
-        if (!Alive) { UpdateCamera(dt); return; }
-        bool canAct = InputEnabled && Input.MouseMode == Input.MouseModeEnum.Captured;
+        if (!Alive) { UpdateCamera(dt); TouchInput.EndFrame(); return; }
+        bool canAct = InputEnabled && (Input.MouseMode == Input.MouseModeEnum.Captured || TouchInput.Active);
+        if (TouchInput.Active && canAct)
+        {
+            var ts = Profile.D.Settings;
+            var ld = TouchInput.ConsumeLook();
+            float tsens = 0.0042f * ts.Sensitivity * Mathf.Lerp(1f, ts.AdsSensitivity / Mathf.Max(1f, Cur?.Zoom ?? 1f) * 1.2f, AdsT);
+            Yaw -= ld.X * tsens;
+            Pitch = Mathf.Clamp(Pitch - ld.Y * tsens, Mathf.DegToRad(-88), Mathf.DegToRad(88));
+            _mouseDelta += ld * 0.5f;
+            if (TouchInput.JustPressed("inspect") && !Reloading && AdsT < 0.1f) VM?.PlayInspect();
+            if (TouchInput.JustPressed("next_weapon")) { for (int k = 1; k <= 2; k++) { int sl = (Slot + k) % 3; if (Weapons[sl] != null) { SwitchTo(sl); break; } } }
+        }
         var s = Profile.D.Settings;
 
         // ----- stance
@@ -69,28 +84,28 @@ public partial class PlayerController : Actor
         {
             if (s.ToggleCrouch)
             {
-                if (Input.IsActionJustPressed("crouch")) _wantStance = _wantStance == StanceKind.Crouch ? StanceKind.Stand : StanceKind.Crouch;
+                if (JP("crouch")) _wantStance = _wantStance == StanceKind.Crouch ? StanceKind.Stand : StanceKind.Crouch;
             }
             else
             {
-                if (Input.IsActionPressed("crouch") && _wantStance != StanceKind.Prone) _wantStance = StanceKind.Crouch;
-                else if (!Input.IsActionPressed("crouch") && _wantStance == StanceKind.Crouch) _wantStance = StanceKind.Stand;
+                if (P("crouch") && _wantStance != StanceKind.Prone) _wantStance = StanceKind.Crouch;
+                else if (!P("crouch") && _wantStance == StanceKind.Crouch) _wantStance = StanceKind.Stand;
             }
-            if (Input.IsActionJustPressed("prone")) _wantStance = _wantStance == StanceKind.Prone ? StanceKind.Stand : StanceKind.Prone;
-            if (Input.IsActionJustPressed("jump") && Stance != StanceKind.Stand) _wantStance = StanceKind.Stand;
+            if (JP("prone")) _wantStance = _wantStance == StanceKind.Prone ? StanceKind.Stand : StanceKind.Prone;
+            if (JP("jump") && Stance != StanceKind.Stand) _wantStance = StanceKind.Stand;
         }
 
         // ----- movement
         Vector3 wish = Vector3.Zero;
         if (canAct && !Frozen)
         {
-            var input = Input.GetVector("move_left", "move_right", "move_forward", "move_back");
+            var input = (TouchInput.Active ? TouchInput.Move : Input.GetVector("move_left", "move_right", "move_forward", "move_back"));
             var basis = Basis.FromEuler(new Vector3(0, Yaw, 0));
             wish = basis * new Vector3(input.X, 0, input.Y);
         }
         Rotation = new Vector3(0, Yaw, 0);
-        bool sprint = canAct && Input.IsActionPressed("sprint") && Input.IsActionPressed("move_forward");
-        bool jump = canAct && !Frozen && Input.IsActionJustPressed("jump");
+        bool sprint = canAct && P("sprint") && P("move_forward");
+        bool jump = canAct && !Frozen && JP("jump");
         ApplyMovement(wish, sprint, jump, _wantStance, dt);
         if (Stance != _wantStance && _wantStance == StanceKind.Stand) TrySetStance(StanceKind.Stand);
 
@@ -98,8 +113,8 @@ public partial class PlayerController : Actor
         LeanTarget = 0;
         if (canAct && Stance != StanceKind.Prone)
         {
-            if (Input.IsActionPressed("lean_left")) LeanTarget = -1;
-            if (Input.IsActionPressed("lean_right")) LeanTarget = 1;
+            if (P("lean_left")) LeanTarget = -1;
+            if (P("lean_right")) LeanTarget = 1;
             if (LeanTarget != 0)
             {
                 var from = GlobalPosition + Vector3.Up * EyeHeight;
@@ -112,8 +127,8 @@ public partial class PlayerController : Actor
         // ----- ads
         if (canAct)
         {
-            if (s.ToggleAds) { if (Input.IsActionJustPressed("ads")) _adsToggled = !_adsToggled; Ads = _adsToggled; }
-            else Ads = Input.IsActionPressed("ads");
+            if (s.ToggleAds) { if (JP("ads")) _adsToggled = !_adsToggled; Ads = _adsToggled; }
+            else Ads = P("ads");
             if (Cur?.IsMelee ?? false) Ads = false;
         }
         else Ads = false;
@@ -121,33 +136,28 @@ public partial class PlayerController : Actor
         // ----- weapons
         if (canAct && !Frozen)
         {
-            if (Input.IsActionJustPressed("slot_1")) SwitchTo(0);
-            if (Input.IsActionJustPressed("slot_2")) SwitchTo(1);
-            if (Input.IsActionJustPressed("slot_3")) SwitchTo(2);
-            if (Input.IsActionJustPressed("reload")) StartReload();
+            if (JP("slot_1")) SwitchTo(0);
+            if (JP("slot_2")) SwitchTo(1);
+            if (JP("slot_3")) SwitchTo(2);
+            if (JP("reload")) StartReload();
             var w = Cur;
-            bool fire = w != null && (w.Def.Auto ? Input.IsActionPressed("fire") : Input.IsActionJustPressed("fire"));
+            bool fire = w != null && (w.Def.Auto ? P("fire") : JP("fire"));
             if (fire) TryFire(Cam.GlobalPosition, AimDirection());
-            if (Input.IsActionJustPressed("melee") && !(Cur?.IsMelee ?? false))
+            if (JP("melee") && !(Cur?.IsMelee ?? false))
             {
                 // quick melee with the knife without switching
-                if (Time > (Weapons[2]?.NextFire ?? 0) && !Reloading)
-                {
-                    Weapons[2].NextFire = Time + 0.7f;
-                    SoundBank.Play3D("knife_swing", EyePos, -4);
-                    bool hit = Combat.Melee(this, Cam.GlobalPosition, AimDirection(), Weapons[2].Def.Damage, Weapons[2].Def.Id);
-                    VM.PlayMelee(false);
-                }
+                if (QuickMelee(Cam.GlobalPosition, AimDirection())) VM?.PlayMelee(false);
             }
-            if (Input.IsActionJustPressed("slot_4")) { if (!Gadgets.TryDetonate(this, 0)) UseGadget(0, Cam.GlobalPosition, AimDirection()); }
-            if (Input.IsActionJustPressed("slot_5")) { if (!Gadgets.TryDetonate(this, 1)) UseGadget(1, Cam.GlobalPosition, AimDirection()); }
+            if (JP("slot_4")) { if (!Gadgets.TryDetonate(this, 0)) UseGadget(0, Cam.GlobalPosition, AimDirection()); }
+            if (JP("slot_5")) { if (!Gadgets.TryDetonate(this, 1)) UseGadget(1, Cam.GlobalPosition, AimDirection()); }
         }
-        WantsInteract = canAct && Input.IsActionPressed("interact");
+        WantsInteract = canAct && P("interact");
 
         AnimateBody(dt);
         UpdateCamera(dt);
         VM?.Tick(dt, AdsT, _mouseDelta, new Vector2(Velocity.X, Velocity.Z).Length(), Sprinting, IsOnFloor(), Lean);
         _mouseDelta = Vector2.Zero;
+        TouchInput.EndFrame();
     }
 
     public Vector3 AimDirection()
@@ -203,7 +213,7 @@ public partial class PlayerController : Actor
             Cam.GlobalTransform = gp;
             var tw = Cam.CreateTween();
             tw.TweenProperty(Cam, "global_position", gp.Origin + Vector3.Up * 1.2f - AimForward * 1.5f, 1.2f).SetEase(Tween.EaseType.Out);
-            Cam.CallDeferred(Node3D.MethodName.LookAt, Corpse.GlobalPosition + Vector3.Up * 0.5f);
+            Cam.CallDeferred(Node3D.MethodName.LookAt, Corpse.Center + Vector3.Up * 0.3f);
         }
     }
 

@@ -86,6 +86,17 @@ public static class ModelFactory
         return mi;
     }
 
+    /// <summary>Rear iron sight with a centre notch you can see through (two posts on a low base).</summary>
+    public static Node3D Notch(Node3D p, Vector3 size, Vector3 pos, Material m)
+    {
+        var n = Pivot(p, "IronRear", pos);
+        float post = size.X * 0.34f;
+        Box(n, "Base", new Vector3(size.X, size.Y * 0.3f, size.Z), new Vector3(0, -size.Y * 0.35f, 0), m);
+        Box(n, "PostL", new Vector3(post, size.Y, size.Z), new Vector3(-(size.X - post) / 2, 0, 0), m);
+        Box(n, "PostR", new Vector3(post, size.Y, size.Z), new Vector3((size.X - post) / 2, 0, 0), m);
+        return n;
+    }
+
     public static Node3D Pivot(Node3D p, string name, Vector3 pos)
     {
         var n = new Node3D { Name = name, Position = pos };
@@ -202,7 +213,7 @@ public static class ModelFactory
         float bz0 = hz0 - hl;
         CylZ(w, "Barrel", 0.011f, bl + 0.04f, new Vector3(0, 0.035f, bz0 - bl / 2 + 0.02f), Mats.Metal);
         Box(w, "IronFront", new Vector3(0.008f, 0.045f, 0.012f), new Vector3(0, 0.03f + rh / 2 + 0.02f, hz0 - hl + 0.02f), Mats.Metal);
-        Box(w, "IronRear", new Vector3(0.03f, 0.03f, 0.02f), new Vector3(0, 0.03f + rh / 2 + 0.02f, 0.03f), Mats.Metal);
+        Notch(w, new Vector3(0.03f, 0.03f, 0.02f), new Vector3(0, 0.03f + rh / 2 + 0.02f, 0.03f), Mats.Metal);
         Box(w, "Stock", new Vector3(0.045f, rh * 1.1f, sl), new Vector3(0, 0.015f, 0.06f + sl / 2), furniture);
         Box(w, "Buttpad", new Vector3(0.048f, rh * 1.3f, 0.02f), new Vector3(0, 0.01f, 0.06f + sl), Mats.Rubber);
         Box(w, "PistolGrip", new Vector3(0.032f, 0.1f, 0.045f), new Vector3(0, -0.055f, 0.02f), Mats.Rubber, new Vector3(-18, 0, 0));
@@ -239,7 +250,7 @@ public static class ModelFactory
         Box(w, "Foregrip", new Vector3(0.05f, 0.07f, 0.05f), new Vector3(0, -0.06f, -0.2f), skin, new Vector3(-10, 0, 0));
         CylZ(w, "Barrel", 0.012f, 0.06f, new Vector3(0, 0.03f, -0.35f), Mats.Metal);
         Box(w, "Trigger", new Vector3(0.006f, 0.02f, 0.008f), new Vector3(0, -0.03f, -0.13f), Mats.Metal);
-        Box(w, "IronRear", new Vector3(0.03f, 0.04f, 0.1f), new Vector3(0, 0.1f, -0.06f), Mats.Metal);
+        Notch(w, new Vector3(0.03f, 0.04f, 0.1f), new Vector3(0, 0.1f, -0.06f), Mats.Metal);
         Box(w, "IronFront", new Vector3(0.008f, 0.02f, 0.01f), new Vector3(0, 0.095f, -0.25f), Mats.Metal);
         var mag = Pivot(w, "Mag", new Vector3(0, 0.08f, -0.1f));
         Box(mag, "MagBody", new Vector3(0.05f, 0.022f, 0.3f), Vector3.Zero, Mats.Glass);
@@ -266,7 +277,7 @@ public static class ModelFactory
         Box(w, "Buttpad", new Vector3(0.048f, 0.1f, 0.02f), new Vector3(0, -0.015f, 0.31f), Mats.Rubber, new Vector3(-6, 0, 0));
         Box(w, "Trigger", new Vector3(0.006f, 0.022f, 0.008f), new Vector3(0, -0.02f, -0.02f), Mats.Metal);
         Box(w, "IronFront", new Vector3(0.008f, 0.012f, 0.008f), new Vector3(0, 0.072f, -0.63f), Mats.Std(new Color(1, 0.5f, 0.1f), 0.4f, 0, 1.5f));
-        Box(w, "IronRear", new Vector3(0.02f, 0.012f, 0.012f), new Vector3(0, 0.074f, 0.0f), Mats.Metal);
+        Notch(w, new Vector3(0.02f, 0.012f, 0.012f), new Vector3(0, 0.074f, 0.0f), Mats.Metal);
         var mag = Pivot(w, "Mag", new Vector3(0, -0.02f, -0.08f));
         CylZ(mag, "Shell", 0.01f, 0.06f, Vector3.Zero, Mats.Std(new Color(0.75f, 0.1f, 0.1f), 0.5f));
         mag.Visible = false;
@@ -309,7 +320,7 @@ public static class ModelFactory
         var slide = Pivot(w, "Slide", new Vector3(0, 0.035f, -len / 2 + 0.03f));
         Box(slide, "SlideBody", new Vector3(sw, sh, len), Vector3.Zero, skin);
         Box(slide, "IronFront", new Vector3(0.005f, 0.008f, 0.006f), new Vector3(0, sh / 2 + 0.004f, -len / 2 + 0.01f), Mats.Metal);
-        Box(slide, "IronRear", new Vector3(sw * 0.9f, 0.008f, 0.008f), new Vector3(0, sh / 2 + 0.004f, len / 2 - 0.012f), Mats.Metal);
+        Notch(slide, new Vector3(sw * 0.9f, 0.008f, 0.008f), new Vector3(0, sh / 2 + 0.004f, len / 2 - 0.012f), Mats.Metal);
         CylZ(w, "Barrel", 0.008f, len * 0.95f, new Vector3(0, 0.04f, -len / 2 + 0.03f), Mats.Metal);
         Box(w, "Frame", new Vector3(sw * 0.95f, 0.022f, len * 0.75f), new Vector3(0, 0.008f, -len * 0.3f + 0.02f), frameMat);
         Box(w, "Grip", new Vector3(sw * 1.05f, 0.11f, 0.045f), new Vector3(0, -0.045f, 0.015f), big ? Mats.Rubber : frameMat, new Vector3(-14, 0, 0));
@@ -339,7 +350,7 @@ public static class ModelFactory
         Box(w, "Bolt", new Vector3(0.012f, 0.012f, 0.02f), new Vector3(0, 0.077f, -0.06f), Mats.Metal);
         Box(w, "Trigger", new Vector3(0.005f, 0.018f, 0.006f), new Vector3(0, -0.012f, -0.035f), Mats.Metal);
         Box(w, "IronFront", new Vector3(0.006f, 0.015f, 0.006f), new Vector3(0, 0.078f, -0.18f), Mats.Metal);
-        Box(w, "IronRear", new Vector3(0.02f, 0.015f, 0.006f), new Vector3(0, 0.078f, 0.04f), Mats.Metal);
+        Notch(w, new Vector3(0.02f, 0.015f, 0.006f), new Vector3(0, 0.078f, 0.04f), Mats.Metal);
         var mag = Pivot(w, "Mag", new Vector3(0, -0.06f, 0.0f));
         Box(mag, "MagBody", new Vector3(0.026f, 0.2f, 0.035f), new Vector3(0, -0.05f, 0), Mats.Metal, new Vector3(-5, 0, 0));
         w.Muzzle = Socket(w, "Socket_Muzzle", new Vector3(0, 0.045f, -0.245f));
@@ -765,6 +776,15 @@ public static class RigIK
         x = x.Normalized();
         var z = x.Cross(y).Normalized();
         bone.GlobalBasis = new Basis(x, y, z);
+    }
+
+    /// <summary>Right (or left) hand only, on the weapon origin (knife grip).</summary>
+    public static void HoldOneHand(Node3D arm, Node3D fore, WeaponModel w, Node3D body, bool right)
+    {
+        if (w == null || !GodotObject.IsInstanceValid(w) || !w.IsInsideTree()) return;
+        var b = body.GlobalBasis;
+        var r = b.X.Normalized();
+        SolveArm(arm, fore, w.GlobalPosition, -b.Y * 0.7f + r * (right ? 0.8f : -0.8f) + b.Z * 0.3f, r);
     }
 
     /// <summary>Put both hands on a held weapon: right on the grip, left on the LeftHand socket.</summary>

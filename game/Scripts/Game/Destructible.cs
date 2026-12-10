@@ -8,7 +8,7 @@ public enum DmgType { Bullet, Pellet, Melee, Explosion, Fire }
 /// <summary>Anything made of wood: wall panels, door/window barricades, tables, crates, shelves.</summary>
 public partial class Destructible : StaticBody3D
 {
-    public enum Kind { WallPanel, Barricade, Prop, Plate }
+    public enum Kind { WallPanel, Barricade, Prop, Plate, Glass }
     public Kind Type;
     public float Health = 120, MaxHealth = 120;
     public WallCell Cell;
@@ -19,7 +19,7 @@ public partial class Destructible : StaticBody3D
     public static void ClearNavDirty() => NavDirty = null;
     static readonly RandomNumberGenerator Rng = new();
 
-    public string Surface => Type == Kind.Plate ? "metal" : "wood";
+    public string Surface => Type switch { Kind.Plate => "metal", Kind.Glass => "glass", _ => "wood" };
 
     public static Destructible Create(Kind kind, Vector3 size, Material mat, float hp, bool blocksNav)
     {
@@ -62,6 +62,7 @@ public partial class Destructible : StaticBody3D
             tw.TweenProperty(vis, "position", basePos + dir.Normalized() * 0.01f, 0.03f);
             tw.TweenProperty(vis, "position", basePos, 0.05f);
         }
+        if (Type == Kind.Glass) { Break(dir, 2f); return false; }
         if (Health <= 0) Break(dir, type == DmgType.Explosion ? 7f : 3f);
         // shotguns and explosions punch through with less energy; bullets also pass through thin wood
         return type == DmgType.Melee;
@@ -73,7 +74,7 @@ public partial class Destructible : StaticBody3D
         Health = 0;
         var gp = GlobalPosition;
         var basis = GlobalBasis;
-        int pieces = Type == Kind.Prop ? 5 : 4;
+        int pieces = Type == Kind.Prop ? 5 : (Type == Kind.Glass ? 7 : 4);
         for (int i = 0; i < pieces; i++)
         {
             var local = new Vector3(Rng.RandfRange(-0.4f, 0.4f) * Size.X, Rng.RandfRange(-0.4f, 0.4f) * Size.Y, 0);
@@ -81,8 +82,8 @@ public partial class Destructible : StaticBody3D
             var imp = dir.Normalized() * force * Rng.RandfRange(0.5f, 1.2f) + new Vector3(Rng.RandfRange(-1, 1), Rng.RandfRange(0, 2), Rng.RandfRange(-1, 1));
             Fx.Debris(gp + basis * local, sz, Mat, imp, 3.5f + Rng.Randf() * 1.5f);
         }
-        SoundBank.Play3D("wood_break", gp, 0, Rng.RandfRange(0.85f, 1.15f));
-        Fx.Impact(gp, dir, "wood");
+        SoundBank.Play3D(Type == Kind.Glass && SoundBank.HasFile("glass_break") ? "glass_break" : "wood_break", gp, 0, Rng.RandfRange(0.85f, 1.15f) * (Type == Kind.Glass ? 1.4f : 1f));
+        Fx.Impact(gp, dir, Surface);
         if (AffectsNav) NavDirty?.Invoke();
         Cell?.PanelBroken(this);
         QueueFree();

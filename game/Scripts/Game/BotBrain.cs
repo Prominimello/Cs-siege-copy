@@ -11,6 +11,7 @@ public struct BotOrder
     public Vector3? Look;       // where to watch while holding
     public float Tolerance;     // how close counts as "arrived"
     public bool Urgent;         // sprint / ignore investigating noises
+    public bool Walk;           // move slowly and quietly (clearing rooms, approaching a site)
 }
 
 /// <summary>
@@ -38,6 +39,8 @@ public partial class BotBrain : Actor
     bool _usedObjectiveGadget;
     public bool Frozen;
     Vector3 _currentGoal;
+    float _aggression = 0.5f, _obstacleTimer;
+    bool _chase;
 
     // difficulty
     float _reaction = 0.45f, _turnSpeed = 300, _accuracy = 2.5f, _headChance = 0.25f;
@@ -69,14 +72,15 @@ public partial class BotBrain : Actor
         if (_decideTimer <= 0) { _decideTimer = 0.4f; Order = Match.GetOrder(this); }
 
         bool canSeeTarget = Target != null && Target.Alive && now - _lastSeen < 0.15f;
-        bool engaged = canSeeTarget && now >= _reactUntil && !IsBlind && !(Match.RoundBased && Match.State == MatchController.Phase.Prep);
+        bool engaged = canSeeTarget && now >= _reactUntil && !IsBlind && !Match.InPrep;
 
         // ---------------- choose where to go
         Vector3 goal = Order.Goal;
         bool hold = Order.Hold;
         if (!Order.Urgent)
         {
-            if (Target != null && !canSeeTarget && now - _lastSeen < 5f && _lastKnown.DistanceTo(GlobalPosition) < 25f) { goal = _lastKnown; hold = false; }
+            // only aggressive bots (or ones with no position to hold) chase a contact they lost sight of
+            if (Target != null && !canSeeTarget && _chase && now - _lastSeen < 5f && _lastKnown.DistanceTo(GlobalPosition) < 25f) { goal = _lastKnown; hold = false; }
             else if (now < _investigateUntil) { goal = _investigate; hold = false; }
         }
         if (Frozen) hold = true;
@@ -105,6 +109,21 @@ public partial class BotBrain : Actor
                 if (d.Length() > 0.2f) wish = d.Normalized();
             }
         }
+
+        // ---------------- clear wooden obstacles in the way (barricades, boards, soft walls)
+        _obstacleTimer -= dt;
+        if (_obstacleTimer <= 0 && wish.LengthSquared() > 0.1f && !engaged)
+        {
+            _obstacleTimer = 0.25f;
+            CheckObstacle(wish);
+        }
+        if (_breakTarget != null && GodotObject.IsInstanceValid(_breakTarget) && _breakTarget.Health > 0 && !engaged)
+        {
+            var flat = _breakTarget.GlobalPosition - GlobalPosition; flat.Y = 0;
+            if (flat.Length() < 1.5f) wish = Vector3.Zero;      // stand and hit it
+            else wish = flat.Normalized();
+        }
+        else if (Order.Walk && !engaged) wish *= 0.55f;
 
         // ---------------- combat movement
         if (engaged)
@@ -188,11 +207,14 @@ public partial class BotBrain : Actor
         else if (!Reloading && Cur != null && !Cur.IsMelee && Cur.Mag < Cur.Def.MagSize * 0.35f && Cur.Reserve > 0 && Time - _lastSeen > 2f) StartReload();
         else if (Slot == 1 && Weapons[0] != null && Weapons[0].Mag + Weapons[0].Reserve > 0 && Time - _lastSeen > 2.5f && CarryingHostage == null) SwitchTo(0);
 
-        // break wood if asked
+        // break wood: melee when close (3 hits for boards), otherwise shoot it (slower)
         if (_breakTarget != null && GodotObject.IsInstanceValid(_breakTarget) && _breakTarget.Health > 0 && !engaged)
         {
             var toB = (_breakTarget.GlobalPosition - EyePos);
-            if (toB.Length() < 3f && Mathf.RadToDeg(AimForward.AngleTo(toB.Normalized())) < 12) TryFire(EyePos, AimForward);
+            toB.Y = Mathf.Clamp(toB.Y, -0.6f, 0.3f);
+            bool facing = Mathf.RadToDeg(AimForward.AngleTo(toB.Normalized())) < 15;
+            if (facing && toB.Length() < 1.9f) QuickMelee(EyePos, AimForward);
+            else if (facing && toB.Length() < 3.5f && (Cur?.IsShotgun ?? false)) TryFire(EyePos, AimForward);
         }
         else _breakTarget = null;
 
@@ -257,6 +279,7 @@ public partial class BotBrain : Actor
             {
                 _reactUntil = Time + _reaction * Rng.RandfRange(0.8f, 1.3f) + (fwd.Dot((best.ChestPos - eye).Normalized()) < 0.7f ? 0.15f : 0);
                 _aimHead = Rng.Randf() < _headChance;
+                _chase = !Order.Hold || Rng.Randf() < _aggression * 0.5f;
                 _aimNoise = new Vector3(Rng.RandfRange(-1, 1), Rng.RandfRange(-0.5f, 1), Rng.RandfRange(-1, 1)) * _accuracy * 0.12f * Mathf.Clamp(bestD / 15f, 0.4f, 2f);
             }
             Target = best;
@@ -281,8 +304,44 @@ public partial class BotBrain : Actor
     {
         if (Target != null && Time - _lastSeen < 3f) return;
         if (pos.DistanceTo(GlobalPosition) > loudness) return;
+        if (Order.Hold && Rng.Randf() > _aggression * 0.6f) { _lastKnown = pos; return; }
         _investigate = pos;
         _investigateUntil = Time + Rng.RandfRange(2f, 5f);
+    }
+
+    /// <summary>Looks ahead along the path for wood (door barricades, window boards, soft walls) and marks it to break.</summary>
+    void CheckObstacle(Vector3 wish)
+    {
+        if (_breakTarget != null && GodotObject.IsInstanceValid(_breakTarget) && _breakTarget.Health > 0) return;
+        var dir = new Vector3(wish.X, 0, wish.Z).Normalized();
+        foreach (float h in new[] { 0.6f, 1.25f })
+        {
+            var from = GlobalPosition + Vector3.Up * h;
+            var hit = Probe(from, from + dir * 1.6f);
+            if (hit == null) continue;
+            if (hit.Cell != null && hit.Cell.Reinforced)
+            {
+                // attackers blow reinforced walls they need to pass; defenders never break their own reinforcements
+                if (Side == Side.Attack && !Match.InPrep)
+                {
+                    int bi = System.Array.IndexOf(GadgetIds, "breach");
+                    if (bi >= 0 && GadgetCounts[bi] > 0) UseGadget(bi, EyePos, (hit.GlobalPosition - EyePos).Normalized());
+                }
+                return;
+            }
+            if (hit.Type == Destructible.Kind.Plate) return;
+            if (Side == Side.Defense && Match.InPrep) return;     // don't wreck your own setup
+            _breakTarget = hit;
+            return;
+        }
+    }
+
+    Destructible Probe(Vector3 from, Vector3 to)
+    {
+        var q = PhysicsRayQueryParameters3D.Create(from, to, Layers.Solid, ExcludeRids);
+        var hit = GetWorld3D().DirectSpaceState.IntersectRay(q);
+        if (hit.Count == 0) return null;
+        return hit["collider"].As<GodotObject>() is Destructible d && d.Health > 0 ? d : null;
     }
 
     void HandleStuck(Vector3 wish)
@@ -357,6 +416,7 @@ public partial class BotBrain : Actor
     {
         base.Revive(pos, yaw);
         Target = null; _lastSeen = -100; _investigateUntil = 0; _breakTarget = null; _usedObjectiveGadget = false;
+        _aggression = Rng.RandfRange(0.15f, 0.85f);
         _stuckRef = pos; _decideTimer = 0;
         if (Agent != null) Agent.TargetPosition = pos;
     }

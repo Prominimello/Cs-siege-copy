@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace BreachProtocol;
 
-public partial class Hud : CanvasLayer
+public partial class Hud : CanvasLayer, IPlayerHud
 {
     public MatchController Match;
     Control _root;
@@ -253,7 +253,7 @@ public partial class Hud : CanvasLayer
 
         // spectator bar
         _specBar.Visible = spectating && (_endScreen == null || !_endScreen.Visible);
-        if (spectating && Match.Spec.Target != null) _spec.Text = Match.Spec.FreeCam ? "FREE CAM" : $"SPECTATING  {Match.Spec.Target.DisplayName}  ({Match.Spec.Target.Side})";
+        if (spectating && Match.Spec.Target != null) _spec.Text = Match.Spec.FreeCam ? "FREE CAM  ·  WASD + right mouse" : $"{SpectatorCam.ViewNames[(int)Match.Spec.Mode]}  ·  {Match.Spec.Target.DisplayName}  ({Match.Spec.Target.Side})";
     }
 
     public override void _UnhandledInput(InputEvent e)
@@ -272,6 +272,7 @@ public partial class Hud : CanvasLayer
         switch (Match.Mode)
         {
             case GameMode.Bomb:
+                if (Match.State == MatchController.Phase.Prep && Match.Mode == GameMode.Point) return "GET READY — the zone opens when prep ends";
                 if (Match.State == MatchController.Phase.Prep) return v.Side == Side.Defense ? "PREPARE — reinforce walls (hold F) and set traps" : "PREPARE — wait for the action phase";
                 if (Match.State == MatchController.Phase.PostPlant) return v.Side == Side.Defense ? "DEFUSE THE BOMB!" : "DEFEND THE BOMB";
                 if (v.CarryingBomb) return "You have the bomb — plant at A or B (hold F)";
@@ -455,7 +456,7 @@ public partial class Hud : CanvasLayer
         _spec.CustomMinimumSize = new Vector2(380, 0);
         _specBar.AddChild(_spec);
         _specBar.AddChild(Ui.B("▶", () => Match.Spec?.Cycle(1), 26, null, new Vector2(70, 56)));
-        _specBar.AddChild(Ui.B("CAM", () => Match.Spec?.ToggleFree(), 18, null, new Vector2(90, 56)));
+        _specBar.AddChild(Ui.B("CAM", () => Match.Spec?.NextView(), 18, null, new Vector2(90, 56)));
         _specBar.AddChild(Ui.B("❚❚", () => SetPaused(true), 22, new Color(0.3f, 0.2f, 0.1f), new Vector2(70, 56)));
         _specBar.Visible = false;
         _root.AddChild(_specBar);
@@ -493,6 +494,7 @@ public partial class Hud : CanvasLayer
 public partial class Crosshair : Control
 {
     public Hud Hud;
+    public PlayerController PlayerOverride;
     float _hitUntil; bool _kill, _hs;
     float Now => (float)(Time.GetTicksMsec() / 1000.0);
     public override void _Ready() => MouseFilter = MouseFilterEnum.Ignore;
@@ -500,7 +502,7 @@ public partial class Crosshair : Control
 
     public override void _Draw()
     {
-        var p = Hud?.Match?.Player;
+        var p = PlayerOverride ?? Hud?.Match?.Player;
         var c = Size / 2;
         if (p == null) return;
         var w = p.Cur;
@@ -571,10 +573,14 @@ public partial class Minimap : Control
         float s = Mathf.Min(Size.X / m.W, Size.Y / m.H);
         var off = new Vector2((Size.X - m.W * s) / 2, (Size.Y - m.H * s) / 2);
         DrawRect(new Rect2(Vector2.Zero, Size), new Color(0, 0, 0, 0.45f));
+        var viewer = Match.Spec?.Target ?? Match.Player;
+        int floor = viewer != null ? m.FloorOf(viewer.GlobalPosition) : 0;
         for (int y = 0; y < m.H; y++)
             for (int x = 0; x < m.W; x++)
             {
-                char ch = m.Rows[y][x];
+                char ch = m.At(floor, x, y);
+                if (ch is '^' or 'v' or '<' or '>' or 'o') { DrawRect(new Rect2(off + new Vector2(x, y) * s, new Vector2(s, s)), new Color(1f, 0.85f, 0.3f, 0.35f)); continue; }
+                if (ch == ',') { DrawRect(new Rect2(off + new Vector2(x, y) * s, new Vector2(s, s)), new Color(1, 1, 1, 0.12f)); continue; }
                 Color? col = ch switch
                 {
                     '#' => new Color(0.75f, 0.75f, 0.78f, 0.8f), 'W' => new Color(0.65f, 0.45f, 0.25f, 0.9f), 'R' => new Color(0.5f, 0.55f, 0.65f, 0.9f),
@@ -583,6 +589,7 @@ public partial class Minimap : Control
                 };
                 if (col.HasValue) DrawRect(new Rect2(off + new Vector2(x, y) * s, new Vector2(s, s)), col.Value);
             }
+        if (m.FloorCount > 1) DrawString(ThemeDB.FallbackFont, new Vector2(6, Size.Y - 6), floor == 0 ? "GROUND FLOOR" : $"FLOOR {floor + 1}", HorizontalAlignment.Left, -1, 12, new Color(1, 1, 1, 0.75f));
         Vector2 ToMap(Vector3 p) { var c = m.ToCell(p); var fx = p.X / m.Cell + m.W / 2f; var fz = p.Z / m.Cell + m.H / 2f; return off + new Vector2(fx, fz) * s; }
         var me = Match.Spec?.Target ?? Match.Player;
         foreach (var a in Match.Actors)
@@ -591,6 +598,7 @@ public partial class Minimap : Control
             bool friendly = me != null && !Match.AreEnemies(a, me);
             if (!friendly && Match.Player != null && !MatchConfig.Spectate) continue;
             var col = a == me ? Colors.White : (a.Side == Side.Attack ? Ui.AttackCol : Ui.DefenseCol);
+            if (m.FloorOf(a.GlobalPosition) != floor) col.A = 0.35f;   // other floors are faded
             var pt = ToMap(a.GlobalPosition);
             DrawCircle(pt, a == me ? 4 : 3, col);
             var f = a.AimForward;

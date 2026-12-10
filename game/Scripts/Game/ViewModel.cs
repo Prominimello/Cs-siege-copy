@@ -42,6 +42,9 @@ public partial class ViewModel : Node3D
             m.Layers = Layers.VisViewModel;
             _kick.AddChild(m);
         }
+        // fill light that only touches the viewmodel, so guns never render pitch black in dark rooms
+        AddChild(new OmniLight3D { Position = new Vector3(0.25f, 0.35f, 0.15f), LightEnergy = 0.55f, OmniRange = 1.6f, LightCullMask = Layers.VisViewModel, ShadowEnabled = false });
+        AddChild(new OmniLight3D { Position = new Vector3(-0.35f, 0.05f, -0.4f), LightEnergy = 0.25f, OmniRange = 1.4f, LightColor = new Color(0.75f, 0.85f, 1f), LightCullMask = Layers.VisViewModel, ShadowEnabled = false });
     }
 
     public void SetSleeve(Color c)
@@ -74,7 +77,7 @@ public partial class ViewModel : Node3D
         WeaponClass.Knife => new Vector3(0.16f, -0.17f, -0.3f),
         WeaponClass.Pistol or WeaponClass.HandCannon => new Vector3(0.13f, -0.13f, -0.32f),
         WeaponClass.MachinePistol => new Vector3(0.13f, -0.13f, -0.3f),
-        _ => new Vector3(0.14f, -0.15f, -0.2f)
+        _ => new Vector3(0.16f, -0.14f, -0.24f)
     };
 
     Vector3 AdsPos
@@ -86,7 +89,7 @@ public partial class ViewModel : Node3D
             {
                 WeaponClass.Pistol or WeaponClass.HandCannon => -0.3f,
                 WeaponClass.MachinePistol => -0.22f,
-                _ => -0.1f + (Model.SightSocket?.Position.Z ?? 0) * 0.3f
+                _ => -0.17f + (Model.SightSocket?.Position.Z ?? 0) * 0.3f
             };
             if (Weapon.Sight is "acog15" or "prism15") z += 0.03f;
             return new Vector3(0, -Model.AimHeight, z);

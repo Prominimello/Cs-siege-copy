@@ -28,7 +28,11 @@ public partial class Main : Node
             if (a == "--spectate") MatchConfig.Spectate = true;
             if (a == "--defense") MatchConfig.PlayerSide = Side.Defense;
         }
-        if (System.Array.Exists(args, a => a.StartsWith("--match="))) CallDeferred(MethodName.StartMatch);
+        if (System.Array.Exists(args, a => a == "--touch")) RangeHud.ForceTouch = true;
+        foreach (var a in args) if (a.StartsWith("--rangedev=")) TestRange.Dev = a[11..];
+        foreach (var a in args) if (a.StartsWith("--specview=")) SpectatorCam.StartView = (SpectatorCam.View)int.Parse(a[11..]);
+        if (System.Array.Exists(args, a => a == "--range")) CallDeferred(MethodName.StartRange);
+        else if (System.Array.Exists(args, a => a.StartsWith("--match="))) CallDeferred(MethodName.StartMatch);
         else CallDeferred(MethodName.ShowMenu);
         // automated screenshots for testing: --shot=/path/prefix --shot-times=3,8,15 --tab=2
         string shot = null; var times = new System.Collections.Generic.List<float>();
@@ -73,6 +77,12 @@ public partial class Main : Node
         Input.MouseMode = Input.MouseModeEnum.Visible;
         Engine.TimeScale = 1;
         Swap(new MainMenu());
+    }
+
+    public void StartRange()
+    {
+        Engine.TimeScale = 1;
+        Swap(new TestRange { Name = "Range" });
     }
 
     public void StartMatch()

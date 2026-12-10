@@ -12,7 +12,7 @@ public static class MatchConfig
     public static int TeamSize = 5;           // set to 100 for 100v100, everything else is AI
     public static bool Spectate;              // all-AI match (mobile build always uses this)
     public static int RoundsToWin = 4;
-    public static float PrepTime = 12f, RoundTime = 165f, BombTime = 45f, PlantTime = 4f, DefuseTime = 7f;
+    public static float PrepTime = 30f, PointPrepTime = 15f, RoundTime = 180f, BombTime = 45f, PlantTime = 4f, DefuseTime = 7f;
     public static int PointLimit = 150;
     public static float PointTimeLimit = 360f, GunGameTimeLimit = 600f;
 }
@@ -59,6 +59,7 @@ public partial class MatchController : Node3D
     readonly List<(Vector3 pos, float r, float end)> _smokes = new();
     readonly List<(Actor a, float at)> _respawns = new();
     readonly Dictionary<Actor, Vector3> _anchors = new();
+    readonly Dictionary<Actor, float> _pushAt = new();   // round time (remaining) at which each attacker leaves staging
     readonly Dictionary<Actor, float> _anchorTime = new();
     static readonly RandomNumberGenerator Rng = new();
     float Now => (float)(Time.GetTicksMsec() / 1000.0);
@@ -98,6 +99,7 @@ public partial class MatchController : Node3D
     {
         if (Current == this) Current = null;
         MapBuilder.ClearEvents();
+        Ragdoll.ClearAll();
         Gadgets.ResetRound();
         Engine.TimeScale = 1;
     }
@@ -236,6 +238,7 @@ public partial class MatchController : Node3D
         Gadgets.ResetRound();
         _smokes.Clear();
         _anchors.Clear();
+        _pushAt.Clear();
         Hostage = null; Bomb = null;
         var idx = new int[2];
         foreach (var a in Actors)
@@ -299,19 +302,26 @@ public partial class MatchController : Node3D
             a.Revive(pos, YawTowards(pos, Map.PointCells.Count > 0 ? Map.PointCenter : Vector3.Zero));
             Equip(a);
         }
-        State = Phase.Live;
-        PhaseTime = Mode == GameMode.Point ? MatchConfig.PointTimeLimit : MatchConfig.GunGameTimeLimit;
         if (Mode == GameMode.Point)
+        {
+            // short preparation: everyone waits in spawn, nobody can be hurt, the zone doesn't score
+            State = Phase.Prep;
+            PhaseTime = MatchConfig.PointPrepTime;
+            SetFrozen(true, true);
             Hud?.Banner("CAPTURE THE POINT", $"Hold the zone alone to score. First to {MatchConfig.PointLimit}.", 3.5f);
-        else
-            Hud?.Banner("GUN GAME", $"{GunLadder.Count} weapons. Finish with a knife kill.", 3.5f);
+            Hud?.Feed("Preparation phase");
+            return;
+        }
+        State = Phase.Live;
+        PhaseTime = MatchConfig.GunGameTimeLimit;
+        Hud?.Banner("GUN GAME", $"{GunLadder.Count} weapons. Finish with a knife kill.", 3.5f);
     }
 
-    void SetFrozen(bool frozen)
+    void SetFrozen(bool frozen, bool everyone = false)
     {
         foreach (var a in Actors)
         {
-            bool f = frozen && a.Side == Side.Attack;
+            bool f = frozen && (everyone || a.Side == Side.Attack);
             if (a is PlayerController p) p.Frozen = f;
             if (a is BotBrain b) b.Frozen = f;
         }
@@ -341,7 +351,7 @@ public partial class MatchController : Node3D
                 if (PhaseTime <= 0)
                 {
                     State = Phase.Live;
-                    PhaseTime = MatchConfig.RoundTime;
+                    PhaseTime = Mode == GameMode.Point ? MatchConfig.PointTimeLimit : MatchConfig.RoundTime;
                     SetFrozen(false);
                     Hud?.Banner("ACTION PHASE", "", 1.5f);
                     SoundBank.Play2D("beep", -2, 0.8f);
@@ -675,7 +685,8 @@ public partial class MatchController : Node3D
             case GameMode.Point:
                 o.Goal = Anchor(b, () => Map.PointCells[Rng.RandiRange(0, Map.PointCells.Count - 1)], 12f);
                 o.Hold = true;
-                o.Urgent = b.GlobalPosition.DistanceTo(Map.PointCenter) > 10;
+                o.Urgent = b.GlobalPosition.DistanceTo(Map.PointCenter) > 22;
+                o.Walk = b.GlobalPosition.DistanceTo(Map.PointCenter) < 12;
                 o.Look = NearestDoorLook(o.Goal);
                 return o;
             default:
@@ -696,6 +707,51 @@ public partial class MatchController : Node3D
             _anchorTime[b] = Now + refresh * Rng.RandfRange(0.7f, 1.3f);
         }
         return p;
+    }
+
+    static Vector3 Centroid(List<Vector3> pts)
+    {
+        var c = Vector3.Zero;
+        foreach (var p in pts) c += p;
+        return pts.Count > 0 ? c / pts.Count : c;
+    }
+
+    /// <summary>
+    /// Attackers don't rush: after prep each one moves to a staging spot outside the building on the way to the
+    /// objective, holds there, and leaves at its own time (an entry fragger goes first, the rest follow in waves).
+    /// Losing teammates or the clock running down makes them push earlier.
+    /// </summary>
+    bool Staging(BotBrain b, Vector3 target, ref BotOrder o)
+    {
+        if (!_pushAt.TryGetValue(b, out float push))
+        {
+            int order = _pushAt.Count;
+            push = MatchConfig.RoundTime - (order == 0 ? Rng.RandfRange(12, 22) : Rng.RandfRange(25, 65));
+            _pushAt[b] = push;
+        }
+        int lost = Actors.Count(a => a.Side == Side.Attack && !a.Alive);
+        if (PhaseTime - lost * 12f <= push) return false;
+        o.Goal = Anchor(b, () => StagingPoint(b.GlobalPosition, target), 999f);
+        o.Hold = true; o.Walk = true; o.Tolerance = 1.5f;
+        o.Look = target + Vector3.Up * 1.4f;
+        return true;
+    }
+
+    Vector3 StagingPoint(Vector3 from, Vector3 target)
+    {
+        // furthest point along spawn->objective that is still clear of the building interior
+        var best = from;
+        for (float t = 0.15f; t <= 0.85f; t += 0.07f)
+        {
+            var p = from.Lerp(target, t);
+            // stay well clear of the walls (and windows) while waiting
+            bool near = Map.Interior.Any(i => new Vector2(i.X - p.X, i.Z - p.Z).LengthSquared() < 50f && Mathf.Abs(i.Y - p.Y) < 2f);
+            if (near) break;
+            best = p;
+        }
+        best += new Vector3(Rng.RandfRange(-1.5f, 1.5f), 0, Rng.RandfRange(-1.5f, 1.5f));
+        var nav = GetWorld3D().NavigationMap;
+        return NavigationServer3D.MapGetClosestPoint(nav, best);
     }
 
     Vector3? NearestDoorLook(Vector3 from)
@@ -730,9 +786,11 @@ public partial class MatchController : Node3D
                 var nearest = Actors.Where(a => a.Alive && a.Side == Side.Attack).OrderBy(a => a.GlobalPosition.DistanceTo(Bomb.GlobalPosition)).FirstOrDefault();
                 if (nearest == b) { o.Goal = Bomb.GlobalPosition; o.Urgent = true; return o; }
             }
+            if (Staging(b, Centroid(site), ref o)) return o;
             o.Goal = Anchor(b, () => site[Rng.RandiRange(0, site.Count - 1)] + new Vector3(Rng.RandfRange(-1, 1), 0, Rng.RandfRange(-1, 1)), 20f);
             o.Hold = PhaseTime > 100 && b.GlobalPosition.DistanceTo(o.Goal) < 3;
             o.Urgent = PhaseTime < 45;
+            o.Walk = !o.Urgent && b.GlobalPosition.DistanceTo(o.Goal) < 16;
             o.Look = NearestDoorLook(o.Goal);
             return o;
         }
@@ -768,9 +826,10 @@ public partial class MatchController : Node3D
                 return o;
             }
             var nearest = Actors.Where(a => a.Alive && a.Side == Side.Attack).OrderBy(a => a.GlobalPosition.DistanceTo(Hostage.GlobalPosition)).FirstOrDefault();
-            if (nearest == b) { o.Goal = Hostage.GlobalPosition; o.Interact = true; o.Hold = true; o.Tolerance = 1.1f; return o; }
+            if (Staging(b, Hostage.GlobalPosition, ref o)) return o;
+            if (nearest == b || PhaseTime < 60) { o.Goal = Hostage.GlobalPosition; o.Interact = true; o.Hold = true; o.Tolerance = 1.1f; o.Walk = PhaseTime > 60 && b.GlobalPosition.DistanceTo(Hostage.GlobalPosition) < 14; return o; }
             o.Goal = Anchor(b, () => Hostage.GlobalPosition + new Vector3(Rng.RandfRange(-4, 4), 0, Rng.RandfRange(-4, 4)), 15f);
-            o.Hold = true; o.Look = NearestDoorLook(o.Goal);
+            o.Hold = true; o.Walk = b.GlobalPosition.DistanceTo(o.Goal) < 14; o.Look = NearestDoorLook(o.Goal);
             return o;
         }
         if (Hostage.Carrier != null)

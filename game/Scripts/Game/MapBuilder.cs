@@ -18,8 +18,11 @@ public class MapInfo
 {
     public MapTheme Theme;
     public float Cell = 1.3f;
+    public const float FloorH = 3.5f;   // floor-to-floor height; walls are MapBuilder.WallH tall, slabs fill the rest
     public int W, H;
-    public string[] Rows;
+    public string[] Rows;               // ground floor (same as Floors[0])
+    public readonly List<string[]> Floors = new();
+    public int FloorCount => Floors.Count;
     public readonly List<Vector3> AttackSpawns = new(), DefenseSpawns = new(), FfaSpawns = new(), HostageSpots = new(), PointCells = new(), Interior = new();
     public readonly List<Vector3>[] Sites = { new(), new() };
     public Vector3[] SiteCenters = new Vector3[2];
@@ -30,22 +33,23 @@ public class MapInfo
     public NavigationRegion3D Nav;
     public Aabb Bounds;
 
-    public Vector3 CellPos(int x, int y) => new((x - W / 2f + 0.5f) * Cell, 0, (y - H / 2f + 0.5f) * Cell);
+    public Vector3 CellPos(int x, int y, int f = 0) => new((x - W / 2f + 0.5f) * Cell, f * FloorH, (y - H / 2f + 0.5f) * Cell);
+    public int FloorOf(Vector3 p) => Mathf.Clamp(Mathf.FloorToInt((p.Y + 0.8f) / FloorH), 0, Mathf.Max(0, Floors.Count - 1));
     public Vector2I ToCell(Vector3 p) => new(Mathf.FloorToInt(p.X / Cell + W / 2f), Mathf.FloorToInt(p.Z / Cell + H / 2f));
-    public char At(int x, int y) => x < 0 || y < 0 || y >= H || x >= W ? ' ' : Rows[y][x];
+    public char At(int x, int y) => At(0, x, y);
+    public char At(int f, int x, int y) => f < 0 || f >= Floors.Count || x < 0 || y < 0 || y >= H || x >= W ? ' ' : Floors[f][y][x];
 
     public int SiteAt(Vector3 p)
     {
         var c = ToCell(p);
-        char ch = At(c.X, c.Y);
-        if (p.Y > 2.5f) return -1;
+        char ch = At(FloorOf(p), c.X, c.Y);
         return ch == 'A' ? 0 : ch == 'B' ? 1 : -1;
     }
 
     public bool InPoint(Vector3 p)
     {
         var c = ToCell(p);
-        return At(c.X, c.Y) == 'P' && p.Y < 2.5f;
+        return At(FloorOf(p), c.X, c.Y) == 'P';
     }
 
     public bool InExtraction(Vector3 p) => Extractions.Any(e => new Vector2(e.X - p.X, e.Z - p.Z).Length() < 4.5f);
@@ -89,6 +93,11 @@ public static class MapBuilder
             Id = "airport", Name = "Terminal 4", Desc = "Airport departures hall. Gun Game only.", Modes = new[] { GameMode.GunGame }, Sky = "overcast",
             WallTint = new Color("d9dde2"), WallBand = new Color("2d3a4a"), FloorTint = new Color("e4e6e8"), FloorTint2 = new Color("c4c8cc"), GroundTint = new Color("35373a"), GroundTint2 = new Color("45474b"), CeilingTint = new Color("f4f6f8"), FloorKind = 2, GroundKind = 4, LightColor = new Color(0.95f, 0.97f, 1f)
         },
+        ["range"] = new MapTheme
+        {
+            Id = "range", Name = "Test Range", Desc = "Indoor firing range.", Modes = new GameMode[0], Sky = "indoor",
+            WallTint = new Color("b8bcc0"), WallBand = new Color("3a4048"), FloorTint = new Color("6a6e72"), FloorTint2 = new Color("5a5e62"), GroundTint = new Color("35373a"), GroundTint2 = new Color("45474b"), CeilingTint = new Color("d0d4d8"), FloorKind = 0, GroundKind = 4, WallKind = 5, LightColor = new Color(1f, 0.97f, 0.9f)
+        },
     };
 
     public static IEnumerable<MapTheme> MapsFor(GameMode m) => Themes.Values.Where(t => t.Modes.Contains(m));
@@ -108,9 +117,14 @@ public static class MapBuilder
         return m;
     }
 
-    static bool Wallish(char c) => c is '#' or 'W' or 'R' or 'w' or 'D' or '/';
-    static bool Covered(char c) => c is '.' or 'A' or 'B' or 'H' or 'P' or 'd' or 'T' or 'S' or '#' or 'W' or 'R' or 'w' or 'D' or '/';
-    static bool InteriorFloor(char c) => c is '.' or 'A' or 'B' or 'H' or 'P' or 'd' or 'T' or 'S' or 'D' or '/' or 'W' or 'R' or 'w';
+    static bool Wallish(char c) => c is '#' or 'W' or 'R' or 'w' or 'D' or '/' or 'G';
+    static bool Stair(char c) => c is '^' or 'v' or '<' or '>';
+    /// <summary>Indoor cells: get a ceiling (the slab of the floor above).</summary>
+    static bool Covered(char c) => c is '.' or 'A' or 'B' or 'H' or 'P' or 'd' or 'T' or 'S' or '#' or 'W' or 'R' or 'w' or 'D' or '/' or 'G' or 'L' or 'U' or 'k' or 'b' || Stair(c);
+    /// <summary>Cells that need a walkable floor surface.</summary>
+    static bool Walk(char c) => Covered(c) || c == ',';
+    static bool Inside(char c) => c is '.' or 'A' or 'B' or 'H' or 'P' or 'd' or 'k' or 'b' or 'U' || Stair(c);
+    static Vector2I StairDir(char c) => c switch { '^' => new(0, -1), 'v' => new(0, 1), '<' => new(-1, 0), _ => new(1, 0) };
 
     // ======================================================================
     public static MapInfo Build(string id, Node3D parent)
@@ -121,12 +135,25 @@ public static class MapBuilder
         string text = "";
         var path = $"res://Maps/{id}.txt";
         if (FileAccess.FileExists(path)) { using var f = FileAccess.Open(path, FileAccess.ModeFlags.Read); text = f.GetAsText(); }
-        var rows = text.Replace("\r", "").Split('\n').ToList();
-        while (rows.Count > 0 && rows[^1].Trim().Length == 0 && rows.Count > 1 && rows[^2].Trim().Length == 0) rows.RemoveAt(rows.Count - 1);
-        int w = rows.Max(r => r.Length);
-        info.Rows = rows.Select(r => r.PadRight(w)).ToArray();
-        info.W = w; info.H = info.Rows.Length;
+        // floors are separated by a line starting with '='; floor 0 (ground) comes first
+        var blocks = new List<List<string>> { new() };
+        foreach (var line in text.Replace("\r", "").Split('\n'))
+        {
+            if (line.StartsWith("=")) blocks.Add(new List<string>());
+            else blocks[^1].Add(line);
+        }
+        foreach (var b in blocks) while (b.Count > 1 && b[^1].Trim().Length == 0) b.RemoveAt(b.Count - 1);
+        int w = blocks.SelectMany(b => b).DefaultIfEmpty("").Max(r => r.Length);
+        int hgt = blocks.Max(b => b.Count);
+        foreach (var b in blocks)
+        {
+            while (b.Count < hgt) b.Add("");
+            info.Floors.Add(b.Select(r => r.PadRight(w)).ToArray());
+        }
+        info.Rows = info.Floors[0];
+        info.W = w; info.H = hgt;
         float C = info.Cell;
+        int N = info.FloorCount;
 
         BuildEnvironment(theme, parent);
 
@@ -148,37 +175,68 @@ public static class MapBuilder
         var darkWood = WorldMat(1, new Color("5a3d24"), new Color("7a5532"), 1.2f, "wood_dark");
         var plateMat = Mats.Std(new Color(0.35f, 0.37f, 0.4f), 0.45f, 0.85f);
         var trimMat = Mats.Std(theme.WallBand.Darkened(0.2f), 0.7f);
+        var paveMat = WorldMat(4, theme.GroundTint2.Lightened(0.25f), theme.GroundTint.Lightened(0.15f), 0.7f, $"{id}_pave");
+        var roofMat = WorldMat(4, theme.WallBand.Darkened(0.25f), theme.WallBand.Darkened(0.4f), 0.6f, $"{id}_roof");
+        var railMat = Mats.Std(new Color(0.18f, 0.18f, 0.2f), 0.5f, 0.6f);
 
         var batch = new Batcher();
+        var visual = new Batcher();   // looks only (stair steps): collision comes from invisible ramps
         // ground
         float gw = (w + 24) * C, gh = (info.H + 24) * C;
         batch.Box(groundMat, new Vector3(0, -0.25f, 0), new Vector3(gw, 0.5f, gh));
         // outer boundary (invisible) + fence visuals
         var bounds = new StaticBody3D { Name = "Bounds", CollisionLayer = Layers.World };
         float bx = (w / 2f + 3) * C, bz = (info.H / 2f + 3) * C;
-        foreach (var (p, s) in new[] { (new Vector3(0, 3, -bz), new Vector3(bx * 2, 6, 0.5f)), (new Vector3(0, 3, bz), new Vector3(bx * 2, 6, 0.5f)), (new Vector3(-bx, 3, 0), new Vector3(0.5f, 6, bz * 2)), (new Vector3(bx, 3, 0), new Vector3(0.5f, 6, bz * 2)) })
+        float bh = N * MapInfo.FloorH + 4;
+        foreach (var (p, s) in new[] { (new Vector3(0, bh / 2, -bz), new Vector3(bx * 2, bh, 0.5f)), (new Vector3(0, bh / 2, bz), new Vector3(bx * 2, bh, 0.5f)), (new Vector3(-bx, bh / 2, 0), new Vector3(0.5f, bh, bz * 2)), (new Vector3(bx, bh / 2, 0), new Vector3(0.5f, bh, bz * 2)) })
         {
             bounds.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = s }, Position = p });
             batch.Box(Mats.Std(new Color(0.35f, 0.36f, 0.38f), 0.5f, 0.6f), new Vector3(p.X, 0.9f, p.Z), new Vector3(Mathf.Max(s.X, 0.06f) == 0.5f ? 0.06f : s.X, 1.8f, s.Z == 0.5f ? 0.06f : s.Z));
         }
         nav.AddChild(bounds);
-        info.Bounds = new Aabb(new Vector3(-bx, 0, -bz), new Vector3(bx * 2, 6, bz * 2));
+        info.Bounds = new Aabb(new Vector3(-bx, 0, -bz), new Vector3(bx * 2, bh, bz * 2));
 
-        // floors & roofs: merge runs per row
-        for (int y = 0; y < info.H; y++)
+        // ground surfaces + one slab per upper level (its underside is the ceiling of the floor below)
+        void Runs(int count, System.Func<int, int, int> key, System.Action<int, int, int, int> emit)
         {
-            int x = 0;
-            while (x < w)
+            for (int y = 0; y < info.H; y++)
             {
-                if (!Covered(info.At(x, y))) { x++; continue; }
-                int x0 = x;
-                while (x < w && Covered(info.At(x, y))) x++;
-                var a = info.CellPos(x0, y); var b = info.CellPos(x - 1, y);
-                var center = (a + b) / 2;
-                float len = (x - x0) * C;
-                batch.Box(floorMat, center + new Vector3(0, 0.01f, 0), new Vector3(len, 0.04f, C));
-                batch.Box(ceilMat, center + new Vector3(0, WallH + 0.15f, 0), new Vector3(len, 0.3f, C));
+                int x = 0;
+                while (x < w)
+                {
+                    int k = key(x, y);
+                    if (k == 0) { x++; continue; }
+                    int x0 = x;
+                    while (x < w && key(x, y) == k) x++;
+                    emit(k, x0, x - 1, y);
+                }
             }
+        }
+        Runs(0, (x, y) => { char c = info.At(0, x, y); return Covered(c) ? 1 : c is ',' or '~' ? 2 : 0; }, (k, x0, x1, y) =>
+        {
+            var center = (info.CellPos(x0, y) + info.CellPos(x1, y)) / 2;
+            float len = (x1 - x0 + 1) * C;
+            batch.Box(k == 1 ? floorMat : paveMat, center + new Vector3(0, 0.01f, 0), new Vector3(len, 0.04f, C));
+        });
+        for (int L = 1; L <= N; L++)
+        {
+            int lv = L;
+            int SlabKey(int x, int y)
+            {
+                char below = info.At(lv - 1, x, y), here = info.At(lv, x, y);
+                if (here == 'o' || Stair(below)) return 0;
+                bool ceil = Covered(below);
+                if (Walk(here) || here == '~') return ceil ? 1 : 3;   // floor above (with / without a room below)
+                return ceil ? 2 : 0;                                  // bare roof
+            }
+            Runs(0, SlabKey, (k, x0, x1, y) =>
+            {
+                var center = (info.CellPos(x0, y, lv) + info.CellPos(x1, y, lv)) / 2;
+                float len = (x1 - x0 + 1) * C;
+                float under = MapInfo.FloorH - WallH;    // slab thickness
+                batch.Box(k == 3 ? paveMat : ceilMat, center + new Vector3(0, -under / 2 - 0.03f, 0), new Vector3(len, under - 0.06f, C));
+                batch.Box(k == 2 ? roofMat : (info.At(lv, x0, y) == ',' ? paveMat : floorMat), center + new Vector3(0, -0.03f, 0), new Vector3(len, 0.06f, C));
+            });
         }
 
         var lightsRoot = new Node3D { Name = "Lights" };
@@ -186,23 +244,24 @@ public static class MapBuilder
         var props = new Node3D { Name = "Props" };
         nav.AddChild(props);
 
+        for (int f = 0; f < N; f++)
         for (int y = 0; y < info.H; y++)
             for (int x = 0; x < w; x++)
             {
-                char ch = info.At(x, y);
-                var p = info.CellPos(x, y);
-                bool horiz = Wallish(info.At(x - 1, y)) || Wallish(info.At(x + 1, y));
-                bool vert = Wallish(info.At(x, y - 1)) || Wallish(info.At(x, y + 1));
+                char ch = info.At(f, x, y);
+                var p = info.CellPos(x, y, f);
+                bool horiz = Wallish(info.At(f, x - 1, y)) || Wallish(info.At(f, x + 1, y));
+                bool vert = Wallish(info.At(f, x, y - 1)) || Wallish(info.At(f, x, y + 1));
                 if (ch != '#' && !horiz && !vert) horiz = true;
-                if (ch != '#' && horiz && vert) horiz = !(Wallish(info.At(x, y - 1)) && Wallish(info.At(x, y + 1)));
+                if (ch != '#' && horiz && vert) horiz = !(Wallish(info.At(f, x, y - 1)) && Wallish(info.At(f, x, y + 1)));
                 switch (ch)
                 {
                     case '#':
                         batch.Box(wallMat, p + new Vector3(0, WallH / 2, 0), new Vector3(Thick, WallH, Thick));
-                        if (Wallish(info.At(x - 1, y))) batch.Box(wallMat, p + new Vector3(-C / 4, WallH / 2, 0), new Vector3(C / 2, WallH, Thick));
-                        if (Wallish(info.At(x + 1, y))) batch.Box(wallMat, p + new Vector3(C / 4, WallH / 2, 0), new Vector3(C / 2, WallH, Thick));
-                        if (Wallish(info.At(x, y - 1))) batch.Box(wallMat, p + new Vector3(0, WallH / 2, -C / 4), new Vector3(Thick, WallH, C / 2));
-                        if (Wallish(info.At(x, y + 1))) batch.Box(wallMat, p + new Vector3(0, WallH / 2, C / 4), new Vector3(Thick, WallH, C / 2));
+                        if (Wallish(info.At(f, x - 1, y))) batch.Box(wallMat, p + new Vector3(-C / 4, WallH / 2, 0), new Vector3(C / 2, WallH, Thick));
+                        if (Wallish(info.At(f, x + 1, y))) batch.Box(wallMat, p + new Vector3(C / 4, WallH / 2, 0), new Vector3(C / 2, WallH, Thick));
+                        if (Wallish(info.At(f, x, y - 1))) batch.Box(wallMat, p + new Vector3(0, WallH / 2, -C / 4), new Vector3(Thick, WallH, C / 2));
+                        if (Wallish(info.At(f, x, y + 1))) batch.Box(wallMat, p + new Vector3(0, WallH / 2, C / 4), new Vector3(Thick, WallH, C / 2));
                         break;
                     case 'w':
                         batch.Box(wallMat, p + new Vector3(0, 0.475f, 0), Oriented(horiz, C, 0.95f));
@@ -221,7 +280,7 @@ public static class MapBuilder
                         break;
                     case 'W':
                     case 'R':
-                        var cell = AddWoodWall(nav, info, x, y, p, horiz, C, woodMat);
+                        var cell = AddWoodWall(nav, info, f, x, y, p, horiz, C, woodMat);
                         if (ch == 'R') cell.Reinforce(plateMat);
                         break;
                     case 'c':
@@ -242,6 +301,31 @@ public static class MapBuilder
                     case 'I':
                         AddInflatable(props, p);
                         break;
+                    case 'G':
+                        AddGlass(nav, p, horiz, C);
+                        batch.Box(trimMat, p + new Vector3(0, 0.05f, 0), Oriented(horiz, C, 0.1f, Thick));
+                        batch.Box(wallMat, p + new Vector3(0, (2.5f + WallH) / 2, 0), Oriented(horiz, C, WallH - 2.5f));
+                        break;
+                    case 'K':
+                        AddContainerCell(info, f, x, y, p, C, batch);
+                        break;
+                    case 'L':
+                        batch.Box(wallMat, p + new Vector3(0, WallH / 2, 0), new Vector3(0.55f, WallH, 0.55f));
+                        batch.Box(trimMat, p + new Vector3(0, 0.1f, 0), new Vector3(0.65f, 0.2f, 0.65f));
+                        break;
+                    case 'U':
+                        AddPartition(info, f, x, y, p, C, batch, trimMat);
+                        break;
+                    case 'k':
+                        batch.Box(darkWood, p + new Vector3(0, 0.45f, 0), new Vector3(C, 0.9f, C * 0.7f));
+                        batch.Box(Mats.Std(new Color(0.85f, 0.85f, 0.82f), 0.3f, 0.1f), p + new Vector3(0, 0.92f, 0), new Vector3(C + 0.02f, 0.05f, C * 0.75f));
+                        break;
+                    case 'b':
+                        AddSofa(props, p, theme);
+                        break;
+                    case '~':
+                        if (f == 0) AddWater(visual, p, C);
+                        break;
                 }
                 // markers
                 switch (ch)
@@ -254,10 +338,49 @@ public static class MapBuilder
                     case 'A': info.Sites[0].Add(p); break;
                     case 'B': info.Sites[1].Add(p); break;
                 }
-                if (ch is '.' or 'A' or 'B' or 'H' or 'P' or 'd') info.Interior.Add(p);
-                // interior lights on a grid
-                if (ch is '.' or 'A' or 'B' or 'H' or 'P' or 'd' && x % 5 == 2 && y % 4 == 2) AddLight(lightsRoot, batch, p, theme);
+                if (Inside(ch)) info.Interior.Add(p);
+                // interior lights on a grid (never above a stairwell)
+                if ((ch is '.' or 'A' or 'B' or 'H' or 'P' or 'd' or 'U') && x % (Boot.IsMobile ? 7 : 5) == 2 && y % (Boot.IsMobile ? 6 : 4) == 2 && info.At(f + 1, x, y) != 'o') AddLight(lightsRoot, batch, p, theme);
             }
+
+        // stairs: an invisible ramp collider per run (smooth for players and the nav mesh) + visual steps
+        var ramps = new StaticBody3D { Name = "Stairs", CollisionLayer = Layers.World };
+        ramps.SetMeta("surface", "wood");
+        nav.AddChild(ramps);
+        for (int f = 0; f < N; f++)
+            for (int y = 0; y < info.H; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    char ch = info.At(f, x, y);
+                    if (!Stair(ch)) continue;
+                    var d = StairDir(ch);
+                    if (info.At(f, x - d.X, y - d.Y) == ch) continue;   // not the first cell of the run
+                    int n = 0;
+                    while (info.At(f, x + d.X * n, y + d.Y * n) == ch) n++;
+                    AddStairRun(ramps, visual, info, f, x, y, d, n, C, woodMat, trimMat);
+                }
+
+        // railings around stairwell openings and on balconies / roof edges
+        for (int f = 1; f < N; f++)
+            for (int y = 0; y < info.H; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    char ch = info.At(f, x, y);
+                    if (!Walk(ch) || Wallish(ch)) continue;
+                    foreach (var nd in new[] { new Vector2I(1, 0), new Vector2I(-1, 0), new Vector2I(0, 1), new Vector2I(0, -1) })
+                    {
+                        char nb = info.At(f, x + nd.X, y + nd.Y);
+                        bool drop = nb == 'o' || (nb == ' ' && !Covered(info.At(f - 1, x + nd.X, y + nd.Y)));
+                        if (!drop) continue;
+                        // stair arrival edge stays open
+                        char below = info.At(f - 1, x + nd.X, y + nd.Y);
+                        if (nb == 'o' && Stair(below) && StairDir(below) == -nd) continue;
+                        var ep = info.CellPos(x, y, f) + new Vector3(nd.X, 0, nd.Y) * (C / 2 - 0.05f);
+                        bool hz = nd.Y != 0;
+                        batch.Box(railMat, ep + new Vector3(0, 1.0f, 0), Oriented(hz, C, 0.06f, 0.08f));
+                        batch.Box(railMat, ep + new Vector3(0, 0.5f, 0), Oriented(hz, C, 1.0f, 0.03f));
+                    }
+                }
 
         // site / point visuals
         for (int s = 0; s < 2; s++)
@@ -283,6 +406,7 @@ public static class MapBuilder
         if (info.DefenseSpawns.Count == 0) info.DefenseSpawns.AddRange(info.Interior.Take(6));
 
         batch.Commit(nav, "Level");
+        visual.Commit(parent, "Detail", false);
         Destructible.NavDirty += () => ScheduleRebake(nav);
         nav.BakeNavigationMesh(false);
         return info;
@@ -341,7 +465,7 @@ public static class MapBuilder
         if (!horiz) d.RotationDegrees = new Vector3(0, 90, 0);
     }
 
-    static WallCell AddWoodWall(Node3D parent, MapInfo info, int x, int y, Vector3 p, bool horiz, float C, Material wood)
+    static WallCell AddWoodWall(Node3D parent, MapInfo info, int f, int x, int y, Vector3 p, bool horiz, float C, Material wood)
     {
         var cell = new WallCell { Name = $"WoodWall_{x}_{y}", Width = C, Height = WallH, Horizontal = horiz };
         parent.AddChild(cell);
@@ -351,8 +475,8 @@ public static class MapBuilder
         int s1 = 0, s2 = 0;
         for (int k = 1; k <= 2; k++)
         {
-            if (horiz) { if (info.At(x, y - k) is '.' or 'A' or 'B' or 'H' or 'P') s1++; if (info.At(x, y + k) is '.' or 'A' or 'B' or 'H' or 'P') s2++; }
-            else { if (info.At(x - k, y) is '.' or 'A' or 'B' or 'H' or 'P') s1++; if (info.At(x + k, y) is '.' or 'A' or 'B' or 'H' or 'P') s2++; }
+            if (horiz) { if (Inside(info.At(f, x, y - k))) s1++; if (Inside(info.At(f, x, y + k))) s2++; }
+            else { if (Inside(info.At(f, x - k, y))) s1++; if (Inside(info.At(f, x + k, y))) s2++; }
         }
         cell.InsideNormal = horiz ? new Vector3(0, 0, s1 >= s2 ? -1 : 1) : new Vector3(s1 >= s2 ? -1 : 1, 0, 0);
         float ph = WallH / 3f;
@@ -371,6 +495,99 @@ public static class MapBuilder
         }
         info.WallCells.Add(cell);
         return cell;
+    }
+
+    static void AddStairRun(Node3D ramps, Batcher visual, MapInfo info, int f, int x, int y, Vector2I d, int n, float C, Material wood, Material trim)
+    {
+        var dir = new Vector3(d.X, 0, d.Y);
+        var start = info.CellPos(x, y, f) - dir * (C / 2);
+        float run = n * C, rise = MapInfo.FloorH;
+        var end = start + dir * run + Vector3.Up * rise;
+        var slope = (end - start).Normalized();
+        var side = Vector3.Up.Cross(slope).Normalized();
+        var up = slope.Cross(side).Normalized();
+        float len = (end - start).Length();
+        var basis = new Basis(side, up, slope);
+        // solid wedge from the floor up to the walking surface, so nothing can walk underneath the steps
+        var half = side * (C / 2);
+        var endFloor = start + dir * run;
+        ramps.AddChild(new CollisionShape3D { Shape = new ConvexPolygonShape3D { Points = new[] { start - half, start + half, endFloor - half, endFloor + half, end - half, end + half } } });
+        int steps = Mathf.Max(4, Mathf.RoundToInt(rise / 0.2f));
+        float depth = run / steps;
+        var across = new Vector3(Mathf.Abs(d.Y), 0, Mathf.Abs(d.X)) * C * 0.98f;
+        for (int i = 0; i < steps; i++)
+        {
+            float top = rise * (i + 1) / steps;
+            var c = start + dir * (depth * (i + 0.5f)) + Vector3.Up * (top / 2);
+            var size = across + new Vector3(Mathf.Abs(d.X), 0, Mathf.Abs(d.Y)) * depth + Vector3.Up * top;
+            visual.Box(i % 2 == 0 ? wood : trim, c, size);
+        }
+    }
+
+    static void AddGlass(Node3D parent, Vector3 p, bool horiz, float C)
+    {
+        var size = new Vector3(C, 2.4f, 0.05f);
+        var d = Destructible.Create(Destructible.Kind.Glass, size, Mats.Glass, 5, true);
+        d.Name = "Glass";
+        d.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = size }, MaterialOverride = Mats.Glass });
+        parent.AddChild(d);
+        d.Position = p + new Vector3(0, 0.1f + 1.2f, 0);
+        if (!horiz) d.RotationDegrees = new Vector3(0, 90, 0);
+    }
+
+    static readonly Color[] ContainerCols = { new("8a2a1e"), new("1e4a8a"), new("2a6a3a"), new("c08a1e"), new("5a5f66") };
+    static void AddContainerCell(MapInfo info, int f, int x, int y, Vector3 p, float C, Batcher batch)
+    {
+        // colour per container: runs of K share a colour (hash of the run's first cell)
+        int x0 = x, y0 = y;
+        while (info.At(f, x0 - 1, y) == 'K') x0--;
+        while (info.At(f, x0, y0 - 1) == 'K') y0--;
+        var col = ContainerCols[Mathf.Abs((x0 * 73856093) ^ (y0 * 19349663)) % ContainerCols.Length];
+        var m = Mats.Std(col, 0.55f, 0.35f);
+        var rib = Mats.Std(col.Darkened(0.3f), 0.55f, 0.35f);
+        batch.Box(m, p + new Vector3(0, 1.3f, 0), new Vector3(C, 2.6f, C));
+        bool horizRun = info.At(f, x - 1, y) == 'K' || info.At(f, x + 1, y) == 'K';
+        for (int i = -1; i <= 1; i++)
+            batch.Box(rib, p + new Vector3(horizRun ? i * C / 3 : 0, 1.3f, horizRun ? 0 : i * C / 3), horizRun ? new Vector3(0.06f, 2.5f, C + 0.04f) : new Vector3(C + 0.04f, 2.5f, 0.06f));
+    }
+
+    static void AddPartition(MapInfo info, int f, int x, int y, Vector3 p, float C, Batcher batch, Material trim)
+    {
+        var fabric = Mats.Std(new Color(0.42f, 0.46f, 0.5f), 0.95f);
+        bool any = false;
+        foreach (var nd in new[] { new Vector2I(1, 0), new Vector2I(-1, 0), new Vector2I(0, 1), new Vector2I(0, -1) })
+        {
+            if (info.At(f, x + nd.X, y + nd.Y) != 'U') continue;
+            any = true;
+            batch.Box(fabric, p + new Vector3(nd.X * C / 4, 0.65f, nd.Y * C / 4), nd.X != 0 ? new Vector3(C / 2, 1.3f, 0.06f) : new Vector3(0.06f, 1.3f, C / 2));
+        }
+        batch.Box(trim, p + new Vector3(0, 0.65f, 0), new Vector3(0.1f, 1.32f, 0.1f));
+        if (!any) batch.Box(fabric, p + new Vector3(0, 0.65f, 0), new Vector3(C, 1.3f, 0.06f));
+        // desk + monitor on one side
+        batch.Box(Mats.Std(new Color(0.75f, 0.72f, 0.66f), 0.7f), p + new Vector3(0.25f, 0.74f, 0.3f), new Vector3(0.7f, 0.04f, 0.45f));
+        batch.Box(Mats.Std(new Color(0.05f, 0.05f, 0.06f), 0.3f, 0.2f, 0.3f), p + new Vector3(0.25f, 0.98f, 0.42f), new Vector3(0.42f, 0.28f, 0.03f));
+    }
+
+    static void AddSofa(Node3D parent, Vector3 p, MapTheme theme)
+    {
+        var size = new Vector3(1.6f, 0.8f, 0.8f);
+        var d = Destructible.Create(Destructible.Kind.Prop, size, Mats.Std(theme.WallBand, 0.9f), 160, true);
+        d.Name = "Sofa";
+        d.GetChild<CollisionShape3D>(0).Position = new Vector3(0, 0.4f, 0);
+        var vis = new Node3D();
+        d.AddChild(vis);
+        var fabric = Mats.Std(theme.WallBand.Lightened(0.1f), 0.95f);
+        vis.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(1.6f, 0.4f, 0.8f) }, MaterialOverride = fabric, Position = new Vector3(0, 0.25f, 0) });
+        vis.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(1.6f, 0.45f, 0.2f) }, MaterialOverride = fabric, Position = new Vector3(0, 0.65f, 0.3f) });
+        foreach (var sx in new[] { -0.75f, 0.75f }) vis.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.15f, 0.55f, 0.8f) }, MaterialOverride = fabric, Position = new Vector3(sx, 0.35f, 0) });
+        parent.AddChild(d);
+        d.Position = p;
+        d.RotationDegrees = new Vector3(0, Rng.RandiRange(0, 3) * 90, 0);
+    }
+
+    static void AddWater(Batcher visual, Vector3 p, float C)
+    {
+        visual.Box(Mats.Std(new Color(0.12f, 0.28f, 0.36f, 0.82f), 0.05f, 0.3f, 0, true), p + new Vector3(0, 0.06f, 0), new Vector3(C, 0.04f, C));
     }
 
     static void AddCrate(Node3D parent, Vector3 p, float C, Material dark, Material wood)
@@ -545,6 +762,12 @@ public static class MapBuilder
                 sun.LightColor = new Color(0.95f, 0.97f, 1f); sun.LightEnergy = 0.7f; sun.RotationDegrees = new Vector3(-60, 20, 0);
                 env.FogLightColor = new Color("aab2ba"); env.FogDensity = 0.008f;
                 break;
+            case "indoor":
+                sky.SkyTopColor = new Color("1a1c20"); sky.SkyHorizonColor = new Color("2a2c30"); sky.GroundHorizonColor = new Color("2a2c30"); sky.GroundBottomColor = new Color("101114");
+                sun.LightEnergy = 0.0f; sun.ShadowEnabled = false;
+                env.AmbientLightSkyContribution = 0.25f; env.FogDensity = 0.0008f; env.FogLightColor = new Color("202226");
+                env.VolumetricFogDensity = 0.002f;
+                break;
             default:
                 sky.SkyTopColor = new Color("3a6ab8"); sky.SkyHorizonColor = new Color("a8c4e0"); sky.GroundHorizonColor = new Color("a0a8b0"); sky.GroundBottomColor = new Color("404850");
                 sun.LightColor = new Color(1f, 0.95f, 0.85f); sun.LightEnergy = 1.4f; sun.RotationDegrees = new Vector3(-48, 40, 0);
@@ -595,8 +818,9 @@ public static class MapBuilder
             st.SetUV(new Vector2(1, 0)); st.AddVertex(p2);
         }
 
-        public void Commit(Node3D parent, string name)
+        public void Commit(Node3D parent, string name, bool collide = true)
         {
+            if (_st.Count == 0) return;
             var mesh = new ArrayMesh();
             foreach (var kv in _st)
             {
@@ -604,6 +828,7 @@ public static class MapBuilder
                 kv.Value.Commit(mesh);
             }
             var mi = new MeshInstance3D { Name = name + "Mesh", Mesh = mesh };
+            if (!collide) { parent.AddChild(mi); return; }
             var body = new StaticBody3D { Name = name + "Body", CollisionLayer = Layers.World, CollisionMask = 0 };
             body.SetMeta("surface", "concrete");
             // transparent overlay surfaces (site markers) must not become collision
